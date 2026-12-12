@@ -57,6 +57,7 @@ from pathlib import Path
 
 from playwright.async_api import BrowserContext, Page, async_playwright
 
+from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
 
 # Configuration
@@ -89,6 +90,11 @@ FILTER_LIST_WAIT = 20
 
 LAUNCH_ARGS = [
     "--no-first-run",
+    # Turn off HTTPS-First / automatic HTTPS upgrades. Otherwise Chrome upgrades
+    # the http:// fallback in navigation.py back to https and, when that fails,
+    # shows a warning interstitial that Playwright reports as ERR_BLOCKED_BY_CLIENT.
+    "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,"
+    "HttpsFirstModeV2ForTypicallySecureUsers,HttpsFirstBalancedMode",
     "--disable-sync",
     "--enable-features=BraveAdblockDefault2Lists,BraveAdblockCosmeticFiltering",
     "--remote-debugging-port=9222",  # needed for Lighthouse to connect
@@ -187,6 +193,8 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     existing = {row[1] for row in con.execute("PRAGMA table_info(brave_scans)")}
     if "nvda_path" not in existing:
         con.execute("ALTER TABLE brave_scans ADD COLUMN nvda_path TEXT")
+    if "nav_url" not in existing:
+        con.execute("ALTER TABLE brave_scans ADD COLUMN nav_url TEXT")
     con.commit()
     return con
 
@@ -526,12 +534,9 @@ async def scan_url(
     cdp.on("Network.requestWillBeSent", on_request)
     cdp.on("Network.loadingFailed", on_loading_failed)
 
-    # Navigate
-    try:
-        response = await page.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
-        http_status = response.status if response else None
-    except Exception as e:
-        nav_error = str(e).splitlines()[0]
+    # Navigate (falls back to www. / http:// if the original URL fails)
+    response, nav_url, nav_error, _ = await goto_with_fallback(page, url, timeout * 1000, on_retry=requests.clear)
+    http_status = response.status if response else None
 
     is_error_page = bool(nav_error or (http_status is not None and http_status >= 400))
 
@@ -589,7 +594,7 @@ async def scan_url(
             if run_lighthouse_flag:
                 print("       [*] Running Lighthouse accessibility audit...")
                 lh_score = await run_lighthouse(
-                    url,
+                    nav_url,
                     art_dir,
                     screenshot_file=art_dir / "brave_lighthouse.png",
                 )
@@ -623,6 +628,7 @@ async def scan_url(
 
     return {
         "url": url,
+        "nav_url": nav_url,
         "http_status": http_status,
         "error": nav_error,
         "is_error_page": is_error_page,
@@ -690,6 +696,7 @@ async def brave_process_url(
 
     con.execute(
         """UPDATE brave_scans SET
+               nav_url = ?,
                http_status            = ?,
                page_error             = ?,
                is_error_page          = ?,
@@ -710,6 +717,7 @@ async def brave_process_url(
                nvda_path              = ?
            WHERE id = ?""",
         (
+            stats.get("nav_url"),
             stats["http_status"],
             stats["error"],
             1 if stats["is_error_page"] else 0,
@@ -826,6 +834,7 @@ async def brave_main(
 
                 con.execute(
                     """UPDATE brave_scans SET
+                           nav_url = ?,
                            http_status            = ?,
                            page_error             = ?,
                            is_error_page          = ?,
@@ -844,6 +853,7 @@ async def brave_main(
                            lighthouse_path        = ?
                        WHERE id = ?""",
                     (
+                        stats.get("nav_url"),
                         stats["http_status"],
                         stats["error"],
                         1 if stats["is_error_page"] else 0,

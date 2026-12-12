@@ -63,6 +63,7 @@ from pathlib import Path
 
 from playwright.async_api import BrowserContext, Frame, Page, async_playwright
 
+from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
 
 # bannerclick keyword data (inlined from bannerclick/utility/dictWords.py)
@@ -732,6 +733,11 @@ DEBUGGING_PORT = 9223  # use 9223 to avoid clashing with a running Brave instanc
 
 LAUNCH_ARGS = [
     "--no-first-run",
+    # Turn off HTTPS-First / automatic HTTPS upgrades. Otherwise Chrome upgrades
+    # the http:// fallback in navigation.py back to https and, when that fails,
+    # shows a warning interstitial that Playwright reports as ERR_BLOCKED_BY_CLIENT.
+    "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,"
+    "HttpsFirstModeV2ForTypicallySecureUsers,HttpsFirstBalancedMode",
     "--disable-sync",
     f"--remote-debugging-port={DEBUGGING_PORT}",
     "--force-renderer-accessibility",  # ensure accessibility tree is always active for NVDA
@@ -1178,6 +1184,7 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     # Safe migration: add classification columns to any existing database
     existing = {row[1] for row in con.execute("PRAGMA table_info(chrome_scans)")}
     for col_name, col_def in [
+        ("nav_url", "TEXT"),
         ("cookie_position", "TEXT"),
         ("cookie_control_type", "TEXT"),
         ("cookie_emphasized_option", "TEXT"),
@@ -3550,6 +3557,9 @@ async def scan_url(
     context_pre, profile_pre = await launch_chrome_fresh(playwright)
     http_status: int | None = None
     nav_error: str | None = None
+    # URL that actually loaded (may be a www./http:// fallback of `url`).
+    # `url` stays the DB/artifact key; nav_url is what later sessions load.
+    nav_url: str = url
     is_error_page: bool = False
     cookie_detected: bool = False
     cookie_info: dict | None = None
@@ -3568,13 +3578,11 @@ async def scan_url(
 
         page_pre.on("crash", _on_pre_crash)
 
-        # Navigate
-        try:
-            response = await page_pre.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
-            http_status = response.status if response else None
-
-        except Exception as e:
-            nav_error = str(e).splitlines()[0]
+        # Navigate (falls back to www. / http:// if the original URL fails)
+        response, nav_url, nav_error, _ = await goto_with_fallback(
+            page_pre, url, timeout * 1000, on_retry=pre_net_log.clear
+        )
+        http_status = response.status if response else None
 
         is_error_page = bool(nav_error or (http_status is not None and http_status >= 400))
 
@@ -3644,7 +3652,7 @@ async def scan_url(
                         page_pre,
                         art_dir,
                         "pre",
-                        url,
+                        nav_url,
                         run_wave_flag,
                         run_lighthouse_flag,
                         run_nvda_flag,
@@ -3662,6 +3670,7 @@ async def scan_url(
     cls = cookie_info or {}
     base_result = {
         "url": url,
+        "nav_url": nav_url,
         "http_status": http_status,
         "error": nav_error,
         "cookie_position": cls.get("position"),
@@ -3731,7 +3740,7 @@ async def scan_url(
         http_status_post: int | None = None
         nav_error_post: str | None = None
         try:
-            response_post = await page_post.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
+            response_post = await page_post.goto(nav_url, wait_until="domcontentloaded", timeout=timeout * 1000)
             http_status_post = response_post.status if response_post else None
         except Exception as e:
             nav_error_post = str(e).splitlines()[0]
@@ -3853,7 +3862,7 @@ async def scan_url(
                         page_post,
                         art_dir,
                         "post_accept",
-                        url,
+                        nav_url,
                         run_wave_flag,
                         run_lighthouse_flag,
                         False,
@@ -3870,7 +3879,7 @@ async def scan_url(
                         page_post,
                         art_dir,
                         "post_accept",
-                        url,
+                        nav_url,
                         run_wave_flag,
                         run_lighthouse_flag,
                         False,
@@ -3908,7 +3917,7 @@ async def scan_url(
             http_status_reject: int | None = None
             nav_error_reject: str | None = None
             try:
-                response_reject = await page_reject.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
+                response_reject = await page_reject.goto(nav_url, wait_until="domcontentloaded", timeout=timeout * 1000)
                 http_status_reject = response_reject.status if response_reject else None
             except Exception as e:
                 nav_error_reject = str(e).splitlines()[0]
@@ -4089,7 +4098,7 @@ async def scan_url(
                             page_reject,
                             art_dir,
                             "post_reject",
-                            url,
+                            nav_url,
                             run_wave_flag,
                             run_lighthouse_flag,
                             False,
@@ -4106,7 +4115,7 @@ async def scan_url(
                             page_reject,
                             art_dir,
                             "post_reject",
-                            url,
+                            nav_url,
                             run_wave_flag,
                             run_lighthouse_flag,
                             False,
@@ -4313,6 +4322,7 @@ async def chrome_process_url(
 
     con.execute(
         """UPDATE chrome_scans SET
+               nav_url = ?,
                http_status             = ?,
                page_error              = ?,
                is_error_page           = ?,
@@ -4376,6 +4386,7 @@ async def chrome_process_url(
                false_positive              = ?
            WHERE id = ?""",
         (
+            stats.get("nav_url"),
             stats["http_status"],
             stats["error"],
             1 if stats["is_error_page"] else 0,
@@ -4552,6 +4563,7 @@ async def chrome_main(
 
                 con.execute(
                     """UPDATE chrome_scans SET
+                           nav_url = ?,
                            http_status             = ?,
                            page_error              = ?,
                            is_error_page           = ?,
@@ -4609,6 +4621,7 @@ async def chrome_main(
                            post_reject_nvda_path       = ?
                        WHERE id = ?""",
                     (
+                        stats.get("nav_url"),
                         stats["http_status"],
                         stats["error"],
                         1 if stats["is_error_page"] else 0,

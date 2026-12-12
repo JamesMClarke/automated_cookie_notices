@@ -231,3 +231,11 @@ sankey_trackers_diagram1.pdf
 
 # analysis/ package untracked for now (still under heavy local iteration)
 analysis/
+
+# Random files
+check_fallback_gaps.py
+position_diagram.aux
+position_diagram.fdb_latexmk
+position_diagram.fls
+position_diagram.synctex.gz
+trancoCapture.nvda-addon
