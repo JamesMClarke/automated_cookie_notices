@@ -774,7 +774,8 @@ _FRAME_MIN_HEIGHT = 100  # px
 _FRAME_SKIP_PATTERNS = re.compile(
     r"(doubleclick\.net|google-analytics|googletagmanager|facebook\.net"
     r"|twitter\.com/i/|youtube\.com/embed|vimeo\.com/video"
-    r"|/ads/|/tracking/|/analytics/|/pixel/)",
+    r"|/ads/|/tracking/|/analytics/|/pixel/"
+    r"|accounts\.google\.com/gsi)",  # Google One Tap sign-in prompt
     re.IGNORECASE,
 )
 
@@ -798,6 +799,74 @@ _BASE_ACTION_WORDS = [
     "only essential",
     "i understand",
     "i accept",
+]
+
+# Common consent labels in languages without their own lists below. They sit
+# in the base lists because <html lang> often doesn't match the notice's
+# language (international CMPs on local sites).
+_INTL_AGREE_KW = [
+    "akceptuję",
+    "zaakceptuj",
+    "akceptuj",
+    "zgadzam się",
+    "przejdź do serwisu",  # pl
+    "godkänn",
+    "acceptera",
+    "tillåt alla",  # sv
+    "hyväksy",  # fi
+    "kabul et",
+    "kabul ediyorum",
+    "onayla",  # tr
+    "přijmout",
+    "souhlasím",  # cs
+    "tillad alle",
+    "accepter alle",  # da
+    "elfogad",  # hu
+    "принять",
+    "согласен",
+    "соглашаюсь",  # ru
+    "接受",
+    "同意",  # zh
+    "동의",
+    "수락",  # ko
+]
+_INTL_REJECT_KW = [
+    "odrzuć",
+    "odrzucam",
+    "nie zgadzam",  # pl
+    "avvisa",
+    "neka alla",
+    "endast nödvändiga",  # sv
+    "hylkää",
+    "vain välttämättömät",  # fi
+    "reddet",
+    "tümünü reddet",  # tr
+    "odmítnout",  # cs
+    "afvis",  # da
+    "elutasít",  # hu
+    "拒绝",
+    "不同意",  # checked before accept, so "不同意" isn't read as "同意"
+    "거부",
+    "동의하지",  # zh, ko
+]
+_INTL_SETTINGS_KW = [
+    "ustawienia",
+    "zarządzaj",
+    "dostosuj",  # pl
+    "inställningar",
+    "anpassa",  # sv
+    "asetukset",  # fi
+    "ayarlar",
+    "tercihler",
+    "yönet",  # tr
+    "nastavení",
+    "přizpůsobit",  # cs
+    "indstillinger",  # da
+    "beállítások",  # hu
+    "настройки",
+    "настроить",  # ru
+    "设置",
+    "설정",  # zh, ko
 ]
 
 _BASE_AGREE_KW = [
@@ -834,6 +903,11 @@ _BASE_REJECT_KW = [
     "use necessary only",
     "continue without accepting",
     "no, thanks",
+    "do not consent",
+    "don't consent",
+    "don't enable",
+    "required only",
+    "only required",
 ]
 
 _BASE_SETTINGS_KW = [
@@ -850,6 +924,8 @@ _BASE_SETTINGS_KW = [
     "customise cookies",
     "customize",
     "customise",
+    "configure",
+    "more choices",
 ]
 
 # Language-specific additions (supplements; English base always included).
@@ -953,10 +1029,19 @@ _LANG_REJECT_KW: dict[str, list[str]] = {
 _LANG_SETTINGS_KW: dict[str, list[str]] = {
     "de": ["einstellungen", "cookie-einstellungen", "präferenzen", "verwalten", "datenschutzeinstellungen", "anpassen"],
     "fr": ["paramètres", "paramètres des cookies", "préférences", "gérer", "personnaliser"],
-    "es": ["ajustes", "configuración de cookies", "preferencias", "gestionar", "personalizar"],
-    "it": ["impostazioni", "impostazioni cookie", "preferenze", "gestisci", "personalizza"],
-    "nl": ["instellingen", "cookie-instellingen", "voorkeuren", "beheren", "aanpassen"],
-    "pt": ["configurações", "configurações de cookies", "preferências", "gerir", "personalizar"],
+    "es": ["ajustes", "configuración de cookies", "preferencias", "gestionar", "personalizar", "configurar"],
+    "it": ["impostazioni", "impostazioni cookie", "preferenze", "gestisci", "personalizza", "opzioni"],
+    "nl": ["instellingen", "cookie-instellingen", "voorkeuren", "beheren", "aanpassen", "instellen"],
+    "pt": [
+        "configurações",
+        "configurações de cookies",
+        "preferências",
+        "gerir",
+        "personalizar",
+        "gerenciar",
+        "configurar",
+    ],
+    "sv": ["anpassa", "inställningar", "hantera"],
     "no": ["innstillinger", "cookie-innstillinger", "administrer", "tilpass"],
 }
 
@@ -974,12 +1059,15 @@ def _merge_kw(base: list[str], lang: str, extras: dict[str, list[str]]) -> list[
 
 def _kw_json(lang: str) -> dict[str, str]:
     """Return JSON-serialised keyword arrays for JS /*MARKER*/ substitution."""
+    agree = _merge_kw(_BASE_AGREE_KW + _INTL_AGREE_KW, lang, _LANG_AGREE_KW)
+    reject = _merge_kw(_BASE_REJECT_KW + _INTL_REJECT_KW, lang, _LANG_REJECT_KW)
+    settings = _merge_kw(_BASE_SETTINGS_KW + _INTL_SETTINGS_KW, lang, _LANG_SETTINGS_KW)
     return {
         "COOKIE_WORDS": json.dumps(_merge_kw(_BASE_COOKIE_WORDS, lang, _LANG_COOKIE_WORDS)),
         "ACTION_WORDS": json.dumps(_merge_kw(_BASE_ACTION_WORDS, lang, _LANG_ACTION_WORDS)),
-        "AGREE_KW": json.dumps(_merge_kw(_BASE_AGREE_KW, lang, _LANG_AGREE_KW)),
-        "REJECT_KW": json.dumps(_merge_kw(_BASE_REJECT_KW, lang, _LANG_REJECT_KW)),
-        "SETTINGS_KW": json.dumps(_merge_kw(_BASE_SETTINGS_KW, lang, _LANG_SETTINGS_KW)),
+        "AGREE_KW": json.dumps(agree),
+        "REJECT_KW": json.dumps(reject),
+        "SETTINGS_KW": json.dumps(settings),
     }
 
 
@@ -1334,179 +1422,319 @@ async def launch_chrome_fresh(playwright, device: str = "desktop") -> tuple[Brow
 
 # Cookie notice
 
-_DETECT_JS = """() => {
-        // bannerclick detection approach:
-        //   find_els_with_cookie  -> XPath text-node search for cookie words
-        //   find_fixed_ancestors  -> walk up to fixed-position ancestor
-        //   find_by_zindex        -> fall back to z-index > 5 ancestor
-        //   find_deepest_el       -> last-resort deepest matching element
-        // Filters: is_inside_viewport, has_enough_word (> 3 words), not is_signin_banner
+# Shared notice locator used by both detection and classification.
+#
+# Detection and classification previously used two different searches, so a
+# notice could be detected but then not found again by the classifier
+# (stored as position/control_type 'none'). _FIND_NOTICE_JS picks one
+# container, remembers it as window.__cnNotice, and _CLASSIFY_JS classifies
+# that same element.
+#
+# Strategy:
+#   1. Seeds: visible text nodes containing a cookie word, searched
+#      case-insensitively through the document and open shadow roots.
+#   2. From each seed, climb (across shadow boundaries) to the smallest
+#      visible container that holds a consent control (accept / reject /
+#      settings / ok / close). If there is none, fall back to the nearest
+#      overlay-like ancestor (fixed/sticky, dialog, cookie-named class/id).
+#   3. Validate: in the viewport, enough words, not a sign-in form, and real
+#      cookie evidence. "privacy"-type words alone need an accept-type
+#      button; a notice without controls must be overlay-like and mention a
+#      strong cookie word outside links. Cookie words that only appear inside
+#      links (nav "Privacy", footer "Cookie policy") don't count.
+#   4. Score candidates (overlay-like, controls, keyword class/id) and keep
+#      the best. Returns {found, score, ...} so frames can be compared.
+_FIND_NOTICE_JS = """() => {
+    const vw = window.innerWidth  || document.documentElement.clientWidth;
+    const vh = window.innerHeight || document.documentElement.clientHeight;
+    const VP = vw * vh;
 
-        const COOKIE_WORDS = /*BC_COOKIE_WORDS*/;
+    const uniq = a => Array.from(new Set(a.map(w => w.toLowerCase())));
+    const WEAK_WORDS = ['privacy', 'datenschutz', 'confidentialité', 'privacidad', 'privacidade',
+        'riservatezza', 'privacybeleid', 'конфиденциальность', 'プライバシー', '隐私', '개인정보',
+        'tracking', 'data protection'];
+    const ALL_COOKIE = uniq([].concat(/*COOKIE_WORDS*/, /*BC_COOKIE_WORDS*/, [
+        'gdpr', 'ccpa', 'çerez', 'eväste', 'ciasteczk', 'informasjonskapsler', 'sütik', 'куки',
+        'personal data', 'personal information', 'your data', 'partners']));
+    const STRONG = ALL_COOKIE.filter(w => !WEAK_WORDS.includes(w)
+        && !['your data', 'partners', 'personal information'].includes(w));
+    const WEAK = uniq(WEAK_WORDS.concat(['your data', 'partners', 'personal information',
+        'user information', 'your information']));
+    const AGREE = uniq([].concat(/*AGREE_KW*/, ['ok', 'okay', 'continue', 'understood', 'yes']));
+    const CONTROL = uniq([].concat(/*ACTION_WORDS*/, /*AGREE_KW*/, /*REJECT_KW*/, /*SETTINGS_KW*/,
+        ['ok', 'okay', 'close', 'continue', 'understood', 'yes', 'no']));
+    const CLOSE_GLYPHS = ['×', '✕', '✖', 'x', '✗'];
 
-        const vh = window.innerHeight || document.documentElement.clientHeight;
-        const vw = window.innerWidth  || document.documentElement.clientWidth;
+    const norm = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    // Whole-word match for short keywords ("ok", "no") so they don't hit "book", "know".
+    const hasWord = (text, w) => {
+        if (w.length > 3 || /[^a-z]/.test(w)) return text.includes(w);
+        return new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(text);
+    };
+    const anyWord = (text, words) => words.some(w => hasWord(text, w));
 
-        // XPath query: find elements whose direct text nodes contain a cookie word
-        // (mirrors bannerclick's find_els_with_cookie XPath strategy)
-        const xpParts = COOKIE_WORDS.map(
-            w => "contains(., '" + w.replace(/'/g, "&apos;") + "')"
-        );
-        const xp = '//*[text()[' + xpParts.join(' or ') + ']]';
-        const snap = document.evaluate(
-            xp, document.body, null,
-            XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null
-        );
-        const cookieEls = [];
-        for (let i = 0; i < snap.snapshotLength; i++) {
-            cookieEls.push(snap.snapshotItem(i));
+    const style = el => window.getComputedStyle(el);
+    const parentOf = el => el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+    const rectOf = el => el.getBoundingClientRect();
+    const visArea = r => Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0))
+                       * Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+    const isVisible = el => {
+        if (!el || el.nodeType !== 1) return false;
+        const r = rectOf(el);
+        if (r.width < 1 || r.height < 1) return false;
+        const s = style(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0.05;
+    };
+    const inViewport = el => { const r = rectOf(el); return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw; };
+
+    // Text including open shadow roots.
+    const textOf = el => {
+        let t = el.innerText || el.textContent || '';
+        if (el.shadowRoot) t += ' ' + (el.shadowRoot.textContent || '');
+        return norm(t);
+    };
+    const wordCount = t => (t.match(/[\\p{L}\\p{N}]+/gu) || []).length;
+
+    // Text with link text removed — cookie words only inside <a> don't count as notice text.
+    const nonLinkText = el => {
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('a, button, [role="button"]').forEach(a => a.remove());
+        return norm(clone.textContent);
+    };
+
+    const BTN_SEL = 'button, a, [role="button"], [role="link"], input[type="submit"], input[type="button"], [onclick]';
+    // Many CMPs build buttons from plain <div>/<span> with a click handler and
+    // no role. Treat the top element of each pointer-cursor region with a
+    // short label as a control too (cursor is inherited, so take the top only).
+    const pointerCache = new Map();
+    const isPointerTop = el => {
+        if (pointerCache.has(el)) return pointerCache.get(el);
+        const v = isPointerTopRaw(el);
+        pointerCache.set(el, v);
+        return v;
+    };
+    const isPointerTopRaw = el => {
+        const t = (el.innerText || '').trim();
+        if (!t || t.length > 40) return false;
+        if (style(el).cursor !== 'pointer') return false;
+        const p = parentOf(el);
+        return !(p && p.nodeType === 1 && style(p).cursor === 'pointer');
+    };
+    const collectInteractive = root => {
+        const found = Array.from(root.querySelectorAll(BTN_SEL));
+        for (const el of root.querySelectorAll('div, span, li, label')) if (isPointerTop(el)) found.push(el);
+        if (root.shadowRoot) found.push(...collectInteractive(root.shadowRoot));
+        for (const el of root.querySelectorAll('*')) if (el.shadowRoot) found.push(...collectInteractive(el.shadowRoot));
+        return found;
+    };
+    const labelOf = el => norm(el.innerText || el.value || el.textContent || '')
+        || norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+    // A link inside running text ("manage your preferences in <a>Cookie
+    // Settings</a>") is prose, not a control.
+    // Inline = the parent has real text of its own (sentence around the
+    // link), not just sibling buttons styled as links.
+    const isInlineLink = el => {
+        if (el.tagName !== 'A' || !el.parentElement) return false;
+        let direct = '';
+        for (const n of el.parentElement.childNodes) if (n.nodeType === 3) direct += n.nodeValue;
+        return norm(direct).length >= 20;
+    };
+    // Sign-in prompts ("Continue with Google", "Sign in") are not consent choices.
+    const SIGNIN = /(with (google|apple|facebook|microsoft|email))|sign in|log in|sign up|register/;
+    const controlKind = el => {
+        if (!isVisible(el) || isInlineLink(el)) return null;
+        const label = labelOf(el);
+        if (!label || label.length > 60 || SIGNIN.test(label)) return null;
+        if (CLOSE_GLYPHS.includes(label) || hasWord(norm(el.getAttribute('aria-label') || ''), 'close')) return 'close';
+        if (anyWord(label, AGREE)) return 'agree';
+        if (anyWord(label, CONTROL)) return 'other';
+        return null;
+    };
+    const controlsCache = new Map();
+    const controlsIn = el => {
+        if (!controlsCache.has(el)) {
+            controlsCache.set(el, Array.from(new Set(collectInteractive(el))).map(controlKind).filter(Boolean));
         }
-        if (!cookieEls.length) return false;
+        return controlsCache.get(el);
+    };
 
-        const isVisible = el => {
-            if (!el) return false;
-            const s = window.getComputedStyle(el);
-            const r = el.getBoundingClientRect();
-            return s.display !== 'none' && s.visibility !== 'hidden' &&
-                   parseFloat(s.opacity || '1') > 0 &&
-                   r.width > 0 && r.height > 0;
-        };
-
-        const isInViewport = el => {
-            const r = el.getBoundingClientRect();
-            return r.top < vh && r.bottom > 0 && r.left < vw && r.right > 0;
-        };
-
-        // has_enough_word: more than 3 whitespace-separated tokens
-        const hasEnoughWords = el => {
-            const t = el.innerText || el.textContent || '';
-            return (t.match(/\\w+/g) || []).length > 3;
-        };
-
-        // is_signin_banner: has an email-type input (bannerclick checks 'mail' in attrs)
-        const isSignIn = el => {
-            for (const inp of el.querySelectorAll('input')) {
-                for (const attr of ['placeholder', 'name', 'type']) {
-                    if ((inp.getAttribute(attr) || '').toLowerCase().includes('mail'))
-                        return true;
-                }
-            }
-            return false;
-        };
-
-        // find_fixed_or_sticky_ancestor: walk up looking for position fixed or sticky
-        const findFixedOrStickyAncestor = el => {
-            let cur = el;
-            while (cur && cur !== document.documentElement) {
-                const pos = window.getComputedStyle(cur).position;
-                if (pos === 'fixed' || pos === 'sticky') return cur;
-                cur = cur.parentElement;
-            }
-            return null;
-        };
-
-        // fine_ancestor_with_int_zindex: walk up looking for z-index > 5
-        const findZIndexAncestor = el => {
-            let cur = el;
-            while (cur && cur !== document.documentElement) {
-                const z = parseInt(window.getComputedStyle(cur).zIndex);
-                if (!isNaN(z) && z > 5) return cur;
-                cur = cur.parentElement;
-            }
-            return null;
-        };
-
-        // Pass 1 — fixed/sticky ancestors (bannerclick's find_fixed_ancestors)
-        const fixedSeen = new Set();
-        for (const el of cookieEls) {
-            const fa = findFixedOrStickyAncestor(el);
-            if (fa && !fixedSeen.has(fa)) {
-                fixedSeen.add(fa);
-                if (isVisible(fa) && isInViewport(fa) && hasEnoughWords(fa) && !isSignIn(fa))
-                    return true;
-            }
+    const isFixedOrSticky = el => {
+        for (let cur = el; cur && cur !== document.documentElement; cur = parentOf(cur)) {
+            if (cur.nodeType !== 1) continue;
+            const p = style(cur).position;
+            if (p === 'fixed' || p === 'sticky') return true;
         }
-
-        // Pass 2 — z-index ancestors (bannerclick's find_by_zindex)
-        const zSeen = new Set();
-        for (const el of cookieEls) {
-            const za = findZIndexAncestor(el);
-            if (za && !zSeen.has(za)) {
-                zSeen.add(za);
-                if (isVisible(za) && isInViewport(za) && hasEnoughWords(za) && !isSignIn(za))
-                    return true;
-            }
-        }
-
-        // Pass 3 — walk up from the deepest cookie-text element until finding a
-        // container with enough content (bannerclick's find_deepest_el approach,
-        // extended to keep climbing rather than stopping at the immediate parent).
-        // A size cap (<50% viewport area) prevents accidentally matching <body>.
-        const deepest = cookieEls.reduce((a, b) => {
-            let da = 0, cur = a; while (cur) { da++; cur = cur.parentElement; }
-            let db = 0; cur = b; while (cur) { db++; cur = cur.parentElement; }
-            return da >= db ? a : b;
-        });
-        let cur3 = deepest.parentElement || deepest;
-        while (cur3 && cur3 !== document.documentElement) {
-            if (isVisible(cur3) && isInViewport(cur3) && hasEnoughWords(cur3) && !isSignIn(cur3)) {
-                const r3 = cur3.getBoundingClientRect();
-                if ((r3.width * r3.height) < (vw * vh * 0.5)) return true;
-            }
-            cur3 = cur3.parentElement;
-        }
-
-        // Pass 4 — ARIA dialog / modal elements
-        // Catches sites like Facebook/Instagram that render cookie consent as a
-        // React portal dialog with role="dialog"/aria-modal="true" and
-        // position: absolute (no fixed ancestor, z-index on backdrop not dialog).
-        const DIALOG_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog';
-        for (const el of document.querySelectorAll(DIALOG_SEL)) {
-            if (!isVisible(el) || !isInViewport(el)) continue;
-            const t = (el.innerText || el.textContent || '').toLowerCase();
-            if (!COOKIE_WORDS.some(w => t.includes(w.toLowerCase()))) continue;
-            if (hasEnoughWords(el) && !isSignIn(el)) return true;
-        }
-
-        // Pass 5 — class/id keyword scan
-        // Catches static-positioned banners (e.g. live.com bottom bar) and sites
-        // like X.com that use custom component attributes rather than ARIA roles.
-        const KW_SEL = [
-            '[class*="cookie"]', '[id*="cookie"]',
-            '[class*="consent"]', '[id*="consent"]',
-            '[class*="gdpr"]',   '[id*="gdpr"]',
-        ].join(', ');
-        for (const el of document.querySelectorAll(KW_SEL)) {
-            if (!isVisible(el) || !isInViewport(el)) continue;
-            const t = (el.innerText || el.textContent || '').toLowerCase();
-            if (!COOKIE_WORDS.some(w => t.includes(w.toLowerCase()))) continue;
-            if (hasEnoughWords(el) && !isSignIn(el)) return true;
-        }
-
-        // Pass 6 — shadow DOM traversal
-        // CMPs like OneTrust (newer versions used by Cloudflare) render their
-        // banner inside a shadow root, making XPath and regular querySelector
-        // searches blind to it.
-        const BTN_SEL_D = 'button, a, [role="button"], input[type="submit"], input[type="button"]';
-        function shadowHasCookieBanner(root) {
-            const t = (root.textContent || '').toLowerCase();
-            if (!COOKIE_WORDS.some(w => t.includes(w))) return false;
-            for (const btn of root.querySelectorAll(BTN_SEL_D)) {
-                const bt = (btn.innerText || btn.textContent
-                            || btn.getAttribute('aria-label') || '').trim().toLowerCase();
-                if (!bt) continue;
-                const r = btn.getBoundingClientRect();
-                if (r.width > 0 && r.height > 0) return true;
-            }
-            return false;
-        }
-        for (const host of document.querySelectorAll('*')) {
-            if (!host.shadowRoot) continue;
-            if (shadowHasCookieBanner(host.shadowRoot)) return true;
-        }
-
         return false;
-    }"""
+    };
+    const maxZ = el => {
+        let z = 0;
+        for (let cur = el; cur && cur !== document.documentElement; cur = parentOf(cur)) {
+            if (cur.nodeType !== 1) continue;
+            const v = parseInt(style(cur).zIndex); if (!isNaN(v) && v > z) z = v;
+        }
+        return z;
+    };
+    const KW_ATTR = /cookie|consent|gdpr|cmp|privacy|onetrust|didomi|usercentrics|cookiebot|truste|qc-|sp_message|cc-|klaro|iubenda|osano|termly/i;
+    const keywordNamed = el => {
+        let n = 0;
+        for (let cur = el; cur && cur !== document.documentElement && n < 6; cur = parentOf(cur), n++) {
+            if (cur.nodeType !== 1) continue;
+            if (KW_ATTR.test((cur.id || '') + ' ' + (typeof cur.className === 'string' ? cur.className : ''))) return true;
+            if (cur.tagName && cur.tagName.includes('-') && KW_ATTR.test(cur.tagName)) return true;
+        }
+        return false;
+    };
+    const inDialog = el => {
+        for (let cur = el; cur && cur !== document.documentElement; cur = parentOf(cur)) {
+            if (cur.nodeType !== 1) continue;
+            const role = (cur.getAttribute('role') || '').toLowerCase();
+            if (cur.tagName === 'DIALOG' || role === 'dialog' || role === 'alertdialog'
+                || cur.getAttribute('aria-modal') === 'true') return true;
+        }
+        return false;
+    };
+    const isSignIn = el => Array.from(el.querySelectorAll('input')).some(inp =>
+        ['placeholder', 'name', 'type', 'autocomplete'].some(a => /mail|password/i.test(inp.getAttribute(a) || '')));
+
+    // 1. Seeds
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) {
+        for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    }
+    const seeds = new Set();
+    for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const t = norm(n.nodeValue);
+            if (t.length < 3) continue;
+            if (!anyWord(t, STRONG) && !anyWord(t, WEAK)) continue;
+            const el = n.parentElement;
+            if (!el || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE'].includes(el.tagName)) continue;
+            if (!isVisible(el) || !inViewport(el)) continue;
+            seeds.add(el);
+        }
+    }
+    if (!seeds.size) return {found: false, score: 0};
+
+    // 2-3. Candidate container per seed
+    const cands = new Map();
+    for (const seed of seeds) {
+        let chosen = null, overlay = null;
+        let cur = seed;
+        for (let steps = 0; cur && cur !== document.body && cur !== document.documentElement && steps < 18;
+             cur = parentOf(cur), steps++) {
+            if (cur.nodeType !== 1 || !isVisible(cur)) continue;
+            const r = rectOf(cur);
+            if (visArea(r) > 0.97 * VP && r.width >= vw * 0.97 && r.height >= vh * 0.97) break;
+            if (!overlay && (isFixedOrSticky(cur) || inDialog(cur) || keywordNamed(cur)) && wordCount(textOf(cur)) > 3) overlay = cur;
+            if (controlsIn(cur).length) { chosen = cur; break; }
+        }
+        let el = chosen || overlay;
+        // Grow from the first block with a control to the whole notice: keep
+        // climbing while the parent adds controls (e.g. text + Accept in one
+        // block, Settings in a sibling) or is a same-size wrapper, without
+        // swallowing page content or a full-screen backdrop.
+        if (chosen) {
+            for (let i = 0; i < 8; i++) {
+                let p = parentOf(el);
+                // Step through zero-size wrappers (display: contents) to the
+                // next box that actually encloses the notice's parts.
+                for (let j = 0; j < 3 && p && p.nodeType === 1 && !isVisible(p)
+                     && p !== document.body; j++) p = parentOf(p);
+                if (!p || p.nodeType !== 1 || p === document.body || p === document.documentElement) break;
+                if (!isVisible(p)) break;
+                const rp = rectOf(p), re = rectOf(el);
+                const sameBox = Math.abs(rp.width - re.width) < 3 && Math.abs(rp.height - re.height) < 3;
+                const wp = wordCount(textOf(p)), we = wordCount(textOf(el));
+                if (visArea(rp) > 0.9 * VP) {
+                    // Usually a page wrapper or backdrop. But full-screen notices
+                    // (common on phones) keep their buttons in a footer outside the
+                    // scrolling body: still grow when the body already fills most
+                    // of the screen and the parent adds a kind of control it lacks
+                    // with little extra text.
+                    const have = controlsIn(el);
+                    const adds = controlsIn(p).some(k => !have.includes(k));
+                    if (!(visArea(re) >= 0.5 * VP && adds && wp <= we * 1.2 + 15)) break;
+                }
+                if (!sameBox && wp > we * 1.6 + 25) break;
+                // A parent with the same text is a wrapper too, even if its box
+                // differs (scroll viewports clip a taller content block).
+                // Never grow past the notice's own dialog element (into a backdrop).
+                const role = (el.getAttribute('role') || '').toLowerCase();
+                if (el.tagName === 'DIALOG' || role === 'dialog' || role === 'alertdialog'
+                    || el.getAttribute('aria-modal') === 'true') break;
+                const sameText = wp === we && rp.width <= re.width * 1.1 + 10;
+                if (sameBox || sameText || controlsIn(p).length > controlsIn(el).length) el = p;
+                else break;
+            }
+        }
+        if (el && !cands.has(el)) cands.set(el, !!chosen);
+    }
+
+    // 4. Validate and score
+    const valid = [];
+    const debug = [];
+    for (const [el, withControls] of cands) {
+        if (!isVisible(el) || !inViewport(el)) continue;
+        const text = textOf(el);
+        const words = wordCount(text);
+        if (words < 4 || isSignIn(el)) continue;
+        const kinds = withControls ? controlsIn(el) : [];
+        const own = nonLinkText(el) + (el.shadowRoot ? ' ' + norm(el.shadowRoot.textContent) : '');
+        const strongOwn = anyWord(own, STRONG);
+        const strongAny = anyWord(text, STRONG);
+        const weakOwn = anyWord(own, WEAK);
+        const fixed = isFixedOrSticky(el), dialog = inDialog(el), named = keywordNamed(el);
+        const overlayLike = fixed || dialog || named || maxZ(el) > 5 || window !== window.top;
+        const hasAgree = kinds.includes('agree');
+
+        let ok;
+        if (kinds.length) ok = (strongOwn || (strongAny && overlayLike)) || ((weakOwn) && hasAgree && overlayLike);
+        else ok = strongOwn && overlayLike && words <= 400;
+        // Long in-page content (articles, policy pages) is not a notice.
+        if (ok && !overlayLike && words > 150) ok = false;
+        if (!ok) continue;
+
+        const r = rectOf(el);
+        let score = 0;
+        if (fixed) score += 3;
+        if (dialog) score += 3;
+        if (named) score += 2;
+        if (kinds.length) score += 3;
+        if (hasAgree) score += 1;
+        if (kinds.length >= 2) score += 1;
+        if (strongOwn) score += 2;
+        if (maxZ(el) > 5) score += 1;
+        const coverage = visArea(r) / VP;
+        if (coverage > 0.9) score -= 2;  // page wrappers, backdrops
+        debug.push({score, words, kinds: kinds.length, fixed, dialog, named, coverage: +coverage.toFixed(3)});
+        valid.push({el, score, coverage, area: visArea(r)});
+    }
+    // Inner pieces of a notice (button row, text block) inherit its fixed /
+    // dialog / keyword signals and would tie with it. Drop any candidate
+    // nested inside another valid, non-backdrop candidate so the whole notice
+    // is measured, then take the best score (larger box on ties).
+    const containsDeep = (outer, inner) => {
+        for (let cur = parentOf(inner); cur; cur = parentOf(cur)) if (cur === outer) return true;
+        return false;
+    };
+    const outermost = valid.filter(v => !valid.some(o => o !== v && o.coverage <= 0.85
+        && o.score >= v.score - 3 && containsDeep(o.el, v.el)));
+    let best = null;
+    for (const v of (outermost.length ? outermost : valid)) {
+        if (!best || v.score > best.score || (v.score === best.score && v.area > best.area)) best = v;
+    }
+    if (!best) { window.__cnNotice = null; return {found: false, score: 0, candidates: debug.length}; }
+    window.__cnNotice = best.el;
+    const r = rectOf(best.el);
+    return {found: true, score: best.score, tag: best.el.tagName,
+            rect: [r.left, r.top, r.width, r.height], candidates: debug.length};
+}"""
+
+
+def _apply_finder_kw(js_template: str, lang: str) -> str:
+    """Substitute both keyword sets (classifier + bannerclick) into _FIND_NOTICE_JS."""
+    return _bc_apply_kw(_apply_kw(js_template, lang), lang)
 
 
 async def detect_page_language(page: Page) -> str:
@@ -1532,7 +1760,9 @@ async def _candidate_frames(page: Page) -> list[Frame]:
         if frame is page.main_frame:
             continue
         url = frame.url or ""
-        if not url or url.startswith(("about:", "data:")) or _FRAME_SKIP_PATTERNS.search(url):
+        # about:blank / about:srcdoc frames are kept: some CMPs (Le Figaro,
+        # W3Schools) inject their notice into a same-origin srcdoc iframe.
+        if not url or url.startswith("data:") or _FRAME_SKIP_PATTERNS.search(url):
             continue
         try:
             d = await frame.evaluate("() => ({w: window.innerWidth, h: window.innerHeight})")
@@ -1549,19 +1779,26 @@ async def detect_cookie_notice(page: Page, lang: str = "en") -> tuple[bool, Page
     where context is the Page (main document) or the Frame containing the notice.
     Returns (False, page) when nothing is found.
 
-    Searches the main document first, then child frames (for iframe-based CMPs
-    such as TrustArc). Uses bannerclick's detection vocabulary and algorithm.
+    Scores the main document and every plausible child frame (iframe-based
+    CMPs such as Sourcepoint or TrustArc) with _FIND_NOTICE_JS and keeps the
+    best-scoring one; ties go to the main document. The chosen element is
+    remembered in that context (window.__cnNotice) for classify_cookie_notice.
     """
-    js = _bc_apply_kw(_DETECT_JS, lang)
-    if bool(await page.evaluate(js)):
-        return True, page
-    for frame in await _candidate_frames(page):
+    js = _apply_finder_kw(_FIND_NOTICE_JS, lang)
+    best: tuple[float, Page | Frame] | None = None
+    contexts: list[Page | Frame] = [page, *await _candidate_frames(page)]
+    for ctx in contexts:
         try:
-            if bool(await frame.evaluate(js)):
-                return True, frame
+            # Cap each frame so a hung ad frame can't use up the caller's
+            # overall detection timeout.
+            res = await asyncio.wait_for(ctx.evaluate(js), timeout=4.0 if ctx is not page else 10.0)
         except Exception:
             continue
-    return False, page
+        if res and res.get("found") and (best is None or res["score"] > best[0]):
+            best = (res["score"], ctx)
+    if best is None:
+        return False, page
+    return True, best[1]
 
 
 _ACCEPT_JS = """() => {
@@ -2848,6 +3085,48 @@ async def native_click_reject_button(
 # Cookie notice classification
 
 _CLASSIFY_JS = """() => {
+            // Position taxonomy from the notice's unclipped box.
+            // Keep in sync with _position_from_box() in Python.
+            const positionFromBox = (x, y, w, h, vw, vh) => {
+                const left = Math.max(0, x), top = Math.max(0, y);
+                const right = Math.min(x + w, vw), bottom = Math.min(y + h, vh);
+                const vwid = Math.max(0, right - left), vhei = Math.max(0, bottom - top);
+                const coverage = (vwid * vhei) / (vw * vh);
+                const relX = (left + right) / 2 / vw, relY = (top + bottom) / 2 / vh;
+                const tol = Math.max(4, vh * 0.02);
+                // Attached = flush with the edge, not merely clipped by it (a modal
+                // taller than the screen runs past the bottom but isn't attached).
+                const atTop = y >= -tol && y <= tol;
+                const atBottom = Math.abs(y + h - vh) <= tol;
+                const fullWidth = vwid >= vw * 0.8;
+                const isSmall = coverage < 0.18;
+                const inCornerH = relX < 0.3 || relX > 0.7;
+                const isTall = vhei > vwid * 1.5;
+                if (coverage >= 0.85) return 'overall';
+                if (vw < 768) {
+                    // Phone-sized viewport: nearly every notice is "full width",
+                    // so the desktop full-width split would call a centred modal
+                    // top or bottom. Use edge attachment, then the vertical centre.
+                    const isCorner = isSmall && vwid < vw * 0.6 && inCornerH;
+                    if (atBottom && !atTop) return isCorner ? 'corner_overlay' : 'bottom_overlay';
+                    if (atTop && !atBottom) return 'top_overlay';
+                    if (isCorner && (relY < 0.25 || relY > 0.75)) return 'corner_overlay';
+                    if (relY < 0.3) return 'top_overlay';
+                    if (relY > 0.7) return 'bottom_overlay';
+                    return 'middle_overlay';
+                }
+                if (atBottom && !atTop) return (isSmall && inCornerH && !fullWidth) ? 'corner_overlay' : 'bottom_overlay';
+                if (atTop && !atBottom) return (isSmall && inCornerH && !fullWidth) ? 'corner_overlay' : 'top_overlay';
+                if (isTall && relX < 0.3) return 'left_overlay';
+                if (isTall && relX > 0.7) return 'right_overlay';
+                if (isSmall && inCornerH && (relY < 0.25 || relY > 0.75)) return 'corner_overlay';
+                if (fullWidth) return relY < 0.5 ? 'top_overlay' : 'bottom_overlay';
+                // Floating, not full width. Thresholds fitted to the manual labels.
+                if (relY < 0.35) return 'top_overlay';
+                if (relY > 0.65) return 'bottom_overlay';
+                return 'middle_overlay';
+            };
+
             // Shared helpers
             const vh = window.innerHeight || document.documentElement.clientHeight;
             const vw = window.innerWidth  || document.documentElement.clientWidth;
@@ -2913,8 +3192,17 @@ _CLASSIFY_JS = """() => {
             // Collect interactive elements including inside shadow DOM.
             // Checks the root element's own shadow root as well as descendants'.
             const BTN_SEL = 'button, a, [role="button"], input[type="submit"], input[type="button"]';
+            // Keep in sync with isPointerTop in _FIND_NOTICE_JS.
+            const isPointerTop = el => {
+                const t = (el.innerText || '').trim();
+                if (!t || t.length > 40) return false;
+                if (window.getComputedStyle(el).cursor !== 'pointer') return false;
+                const p = el.parentElement || (el.getRootNode && el.getRootNode().host);
+                return !(p && p.nodeType === 1 && window.getComputedStyle(p).cursor === 'pointer');
+            };
             const collectInteractive = root => {
                 const found = Array.from(root.querySelectorAll(BTN_SEL));
+                for (const el of root.querySelectorAll('div, span, li, label')) if (isPointerTop(el)) found.push(el);
                 if (root.shadowRoot) found.push(...collectInteractive(root.shadowRoot));
                 for (const el of root.querySelectorAll('*')) {
                     if (el.shadowRoot) found.push(...collectInteractive(el.shadowRoot));
@@ -2944,7 +3232,15 @@ _CLASSIFY_JS = """() => {
                 candidates.push(el);
             };
             const candidates = [];
-            for (const el of document.querySelectorAll(SEL)) addCandidate(el);
+            // Prefer the element detect_cookie_notice() chose, so detection and
+            // classification always describe the same notice.
+            const remembered = window.__cnNotice;
+            if (remembered && remembered.isConnected && isButtonVisible(remembered)) {
+                candidates.push(remembered);
+            }
+            if (candidates.length === 0) {
+                for (const el of document.querySelectorAll(SEL)) addCandidate(el);
+            }
             // Fallback: class/id keyword selectors (catches banners on X.com,
             // Cloudflare, etc. that use custom element types or non-ARIA attributes)
             if (candidates.length === 0) {
@@ -2965,10 +3261,10 @@ _CLASSIFY_JS = """() => {
             // Drop candidates that cover more than 60 % of the viewport — avoids
             // accidentally matching <main>, <body> wrappers, or full-screen overlays
             // that merely contain a notice somewhere inside them.
-            const filtered = candidates.filter(el => {
+            const filtered = candidates.filter(el => el === remembered || (() => {
                 const r = el.getBoundingClientRect();
                 return (r.width * r.height) < (vw * vh * 0.60);
-            });
+            })());
             const pool = filtered.length > 0 ? filtered : candidates;
 
             // Sort: fixed/sticky first, then by z-index descending, then by area
@@ -3000,56 +3296,70 @@ _CLASSIFY_JS = """() => {
             const relX     = midX / vw;
             const relY     = midY / vh;
 
-            const isSmall   = coverage < 0.18;
-            const inCornerH = relX < 0.3 || relX > 0.7;
-            const inCornerV = relY < 0.25 || relY > 0.75;
-            const isTall    = (visBottom - visTop) > (visRight - visLeft) * 1.5;
-
-            let position;
-            if (isSmall && inCornerH && inCornerV) {
-                position = 'corner_overlay';
-            } else if (isTall && relX < 0.3) {
-                position = 'left_overlay';
-            } else if (isTall && relX > 0.7) {
-                position = 'right_overlay';
-            } else if (relY < 0.35) {
-                position = 'top_overlay';
-            } else if (relY > 0.65) {
-                position = 'bottom_overlay';
-            } else {
-                position = 'middle_overlay';
-            }
+            // Keep in sync with _position_from_box() in Python.
+            const position = positionFromBox(rect.left, rect.top, rect.width, rect.height, vw, vh);
 
             // 3. Button/link inventory
             // Use isButtonVisible (no min-width constraint) so narrow buttons like
             // a compact "Reject" pill are not filtered out.
-            const interactive = collectInteractive(container).filter(isButtonVisible);
+            const interactive = Array.from(new Set(collectInteractive(container))).filter(isButtonVisible);
 
             // Normalise internal whitespace so button labels split across
             // DOM lines (e.g. "Reject" + newline + "all") still match keywords.
+            // `value` covers <input type="button|submit"> labels.
             const txt = el =>
-                (el.innerText || el.textContent || el.getAttribute('aria-label') || '')
+                (el.innerText || el.value || el.textContent
+                 || el.getAttribute('aria-label') || el.getAttribute('title') || '')
                 .trim().replace(/\\s+/g, ' ').toLowerCase();
 
-            const AGREE_KW    = /*AGREE_KW*/;
-            const REJECT_KW   = /*REJECT_KW*/;
+            // Short acknowledgement labels ("OK", "Continue") count as accept here
+            // only: the click helpers use substring matching, where "ok" would hit "cookie".
+            const AGREE_KW    = [].concat(/*AGREE_KW*/, ['continue', 'ok', 'okay', 'understood', 'yes', 'consent', 'enable all']);
+            const REJECT_KW   = [].concat(/*REJECT_KW*/, ['no']);
             const SETTINGS_KW = /*SETTINGS_KW*/;
-            const PAY_KW      = ['pay', 'subscribe', 'subscription', 'premium',
-                                  'per month', 'per year'];
-            const CLOSE_KW    = ['close', 'dismiss'];
+            const PAY_KW      = ['pay', 'subscribe', 'subscription', 'premium', 'abonnieren', 'abo',
+                                  'per month', 'per year', 'ad-free', 'without ads', 'werbefrei'];
+            const CLOSE_KW    = ['close', 'dismiss', '×', '✕', '✖'];
 
-            const matches = kws => el => kws.some(k => txt(el).includes(k));
+            // Whole-word match for short keywords so "pay" doesn't hit "display".
+            const kwHit = (t, k) => (k.length > 3 || /[^a-z]/.test(k))
+                ? t.includes(k)
+                : new RegExp('(^|[^a-z])' + k + '([^a-z]|$)').test(t);
+            const anyKw = (t, kws) => kws.some(k => kwHit(t, k));
+
+            // Each control gets exactly one category, most specific first, so
+            // "Accept necessary only" counts as reject (not accept) and
+            // "Save settings and accept" as settings. Long labels are prose links.
+            const category = el => {
+                const t = txt(el);
+                // Labels over 40 characters are links in prose or branding
+                // ("Powered by Usercentrics consent management"), not choices.
+                if (!t || t.length > 40) return null;
+                if (anyKw(t, PAY_KW)) return 'pay';
+                if (anyKw(t, REJECT_KW)) return 'reject';
+                if (anyKw(t, SETTINGS_KW)) return 'settings';
+                if (anyKw(t, AGREE_KW)) return 'agree';
+                if (anyKw(t, CLOSE_KW) || /close/.test((el.getAttribute('aria-label') || '').toLowerCase())) return 'close';
+                return null;
+            };
+            const byCat = {agree: [], reject: [], settings: [], pay: [], close: []};
+            const inventory = [];
+            for (const el of interactive) {
+                const c = category(el);
+                if (c) byCat[c].push(el);
+                if (inventory.length < 25) inventory.push([txt(el).slice(0, 50), c || '-', el.tagName]);
+            }
             // Include <a> tags — many CMPs use styled anchor elements as buttons
             const isBtn   = el =>
                 el.tagName === 'BUTTON' || el.tagName === 'INPUT' ||
                 el.tagName === 'A'      ||
                 el.getAttribute('role') === 'button';
 
-            const agreeEls    = interactive.filter(matches(AGREE_KW));
-            const rejectEls   = interactive.filter(matches(REJECT_KW));
-            const settingsEls = interactive.filter(matches(SETTINGS_KW));
-            const payEls      = interactive.filter(matches(PAY_KW));
-            const closeEls    = interactive.filter(matches(CLOSE_KW));
+            const agreeEls    = byCat.agree;
+            const rejectEls   = byCat.reject;
+            const settingsEls = byCat.settings;
+            const payEls      = byCat.pay;
+            const closeEls    = byCat.close;
 
             const hasAgree    = agreeEls.length    > 0;
             const hasReject   = rejectEls.length   > 0;
@@ -3086,11 +3396,8 @@ _CLASSIFY_JS = """() => {
             }
 
             // 5. Emphasis
-            // A button is "filled" when it has a visually distinct non-white background.
-            // Checks background-image first (catches gradient CTAs whose backgroundColor
-            // is transparent), then falls back to backgroundColor.
             const parseBgColor = str => {
-                const m = str.match(
+                const m = (str || '').match(
                     /rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/
                 );
                 if (!m) return null;
@@ -3099,41 +3406,67 @@ _CLASSIFY_JS = """() => {
                     a: m[4] !== undefined ? parseFloat(m[4]) : 1.0,
                 };
             };
-            const isColoredFill = c => c && c.a >= 0.1 && !(c.r > 225 && c.g > 225 && c.b > 225);
-            const hasFill = el => {
-                const s = window.getComputedStyle(el);
-                // Gradient or image background -> visually filled
-                if (s.backgroundImage && s.backgroundImage !== 'none') return true;
-                const c = parseBgColor(s.backgroundColor);
-                if (isColoredFill(c)) return true;
-                // Transparent own background — walk up within the container to find
-                // a coloured ancestor that provides the button's visual fill
-                // (e.g. a wrapper <span> or <div> with the brand colour).
-                if (!c || c.a < 0.1) {
-                    let cur = el.parentElement;
-                    while (cur && cur !== container) {
-                        const ps = window.getComputedStyle(cur);
-                        if (ps.backgroundImage && ps.backgroundImage !== 'none') return true;
-                        if (isColoredFill(parseBgColor(ps.backgroundColor))) return true;
-                        cur = cur.parentElement;
-                    }
+            // Background actually painted behind an element: its own colour, else
+            // the nearest ancestor's (white if nothing is painted).
+            const paintedBg = (el, stopAt) => {
+                for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host)) {
+                    const cs = window.getComputedStyle(cur);
+                    if (cs.backgroundImage && cs.backgroundImage !== 'none') return {r: -1, g: -1, b: -1, a: 1, image: true};
+                    const c = parseBgColor(cs.backgroundColor);
+                    if (c && c.a >= 0.5) return c;
+                    if (cur === stopAt) break;
                 }
-                return false;
+                return {r: 255, g: 255, b: 255, a: 1};
             };
+            const colorDist = (a, b) => (a.image || b.image) ? 255
+                : Math.sqrt((a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2);
+            const chroma = c => c.image ? 255 : Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+            const containerBg = paintedBg(container);
+            const features = el => {
+                if (!el) return null;
+                const cs = window.getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                const bg = paintedBg(el, container);
+                // Threshold fitted to the manual labels: faint tints (< 50) read as unfilled.
+                const ownBgVisible = colorDist(bg, containerBg) > 50;
+                const bw = parseFloat(cs.borderTopWidth) || 0;
+                return {
+                    filled: ownBgVisible,
+                    contrast: Math.round(colorDist(bg, containerBg)),
+                    chroma: Math.round(chroma(bg)),
+                    border: bw >= 1 && cs.borderTopStyle !== 'none' && colorDist(parseBgColor(cs.borderTopColor) || containerBg, containerBg) > 30,
+                    area: Math.round(r.width * r.height),
+                    weight: parseInt(cs.fontWeight) || 400,
+                    underline: (cs.textDecorationLine || '').includes('underline'),
+                };
+            };
+            const hasFill = el => features(el).filled;
 
-            const agreeButtons    = agreeEls.filter(isBtn);
-            const rejectButtons   = rejectEls.filter(isBtn);
-            const settingsButtons = settingsEls.filter(isBtn);
+            // All categorised controls are clickable (including pointer-cursor
+            // <div> buttons), so compare them directly.
+            const agreeButtons    = agreeEls;
+            const rejectButtons   = rejectEls;
+            const settingsButtons = settingsEls;
+            const agreeBtn = agreeButtons[0] || null;
+            const otherBtn = rejectButtons[0] || settingsButtons[0] || null;
 
             let emphasizedOption = 'none';
-            if (agreeButtons.length > 0 && (hasReject || hasSettings)) {
-                const agreeFill  = hasFill(agreeButtons[0]);
-                const otherFill  = (rejectButtons.length   > 0 && hasFill(rejectButtons[0]))
-                                || (settingsButtons.length > 0 && hasFill(settingsButtons[0]));
+            if (agreeBtn && otherBtn) {
+                const agreeFill = hasFill(agreeBtn);
+                const otherFill = hasFill(otherBtn);
                 if (agreeFill && !otherFill)       emphasizedOption = 'accept';
                 else if (!agreeFill && otherFill)  emphasizedOption = 'other';
                 else                               emphasizedOption = 'equal';
+            } else if (controlType === 'accept_only') {
+                // Labelling convention in the reviewed crawls: a lone accept
+                // button is the emphasised option; an informational notice has
+                // nothing to accept, so the emphasis is 'other'.
+                emphasizedOption = 'accept';
+            } else if (controlType === 'informational_only') {
+                emphasizedOption = 'other';
             }
+            const emphasisDebug = {agree: features(agreeBtn), other: features(otherBtn),
+                                   other_cat: rejectButtons[0] ? 'reject' : (settingsButtons[0] ? 'settings' : null)};
 
             // 7. Agree button bounding rect (for Playwright native click)
             // Return the screen coordinates of the first agree button so the
@@ -3161,8 +3494,64 @@ _CLASSIFY_JS = """() => {
                 bbox_width:        visRight  - visLeft,
                 bbox_height:       visBottom - visTop,
                 agree_btn_rect:    agreeBtnRect,
+                debug: {
+                    remembered: container === remembered,
+                    viewport: [vw, vh],
+                    rect: [rect.left, rect.top, rect.width, rect.height],
+                    buttons: inventory,
+                    emphasis: emphasisDebug,
+                },
             };
         }"""
+
+
+def _position_from_box(x: float, y: float, w: float, h: float, vw: float, vh: float) -> str:
+    """Position taxonomy from a notice's unclipped box. Keep in sync with positionFromBox in _CLASSIFY_JS."""
+    left, top = max(0.0, x), max(0.0, y)
+    right, bottom = min(x + w, vw), min(y + h, vh)
+    vwid, vhei = max(0.0, right - left), max(0.0, bottom - top)
+    coverage = (vwid * vhei) / (vw * vh)
+    rel_x, rel_y = (left + right) / 2 / vw, (top + bottom) / 2 / vh
+    tol = max(4.0, vh * 0.02)
+    at_top = -tol <= y <= tol
+    at_bottom = abs(y + h - vh) <= tol
+    full_width = vwid >= vw * 0.8
+    is_small = coverage < 0.18
+    in_corner_h = rel_x < 0.3 or rel_x > 0.7
+    is_tall = vhei > vwid * 1.5
+    if coverage >= 0.85:
+        return "overall"
+    if vw < 768:
+        # Phone-sized viewport: see positionFromBox in _CLASSIFY_JS.
+        is_corner = is_small and vwid < vw * 0.6 and in_corner_h
+        if at_bottom and not at_top:
+            return "corner_overlay" if is_corner else "bottom_overlay"
+        if at_top and not at_bottom:
+            return "top_overlay"
+        if is_corner and (rel_y < 0.25 or rel_y > 0.75):
+            return "corner_overlay"
+        if rel_y < 0.3:
+            return "top_overlay"
+        if rel_y > 0.7:
+            return "bottom_overlay"
+        return "middle_overlay"
+    if at_bottom and not at_top:
+        return "corner_overlay" if is_small and in_corner_h and not full_width else "bottom_overlay"
+    if at_top and not at_bottom:
+        return "corner_overlay" if is_small and in_corner_h and not full_width else "top_overlay"
+    if is_tall and rel_x < 0.3:
+        return "left_overlay"
+    if is_tall and rel_x > 0.7:
+        return "right_overlay"
+    if is_small and in_corner_h and (rel_y < 0.25 or rel_y > 0.75):
+        return "corner_overlay"
+    if full_width:
+        return "top_overlay" if rel_y < 0.5 else "bottom_overlay"
+    if rel_y < 0.35:
+        return "top_overlay"
+    if rel_y > 0.65:
+        return "bottom_overlay"
+    return "middle_overlay"
 
 
 async def classify_cookie_notice(ctx: Page | Frame, lang: str = "en") -> dict:
@@ -3171,20 +3560,29 @@ async def classify_cookie_notice(ctx: Page | Frame, lang: str = "en") -> dict:
       "A Cross-Platform Evaluation of Privacy Notices and Tracking Practices"
 
     Must be called AFTER detect_cookie_notice() returns True and BEFORE
-    accept_cookie_notice() so the notice is in its natural state.
+    accept_cookie_notice() so the notice is in its natural state. It
+    classifies the element detect_cookie_notice() chose (window.__cnNotice),
+    falling back to its own search only if that element has gone.
 
     Returns:
-        position          : 'top_overlay' | 'bottom_overlay' |
-                            'middle_overlay' | 'left_overlay' | 'right_overlay' |
-                            'corner_overlay' | 'none'
+        position          : 'top_overlay' | 'bottom_overlay' | 'middle_overlay' |
+                            'left_overlay' | 'right_overlay' | 'corner_overlay' |
+                            'overall' | 'none'
+                            A notice flush with the top or bottom edge belongs to
+                            that edge; one covering >= 85% of the viewport is
+                            'overall'. See _position_from_box().
         control_type      : 'accept_only' | 'accept_or_reject' | 'accept_or_settings' |
                             'accept_reject_or_settings' | 'accept_or_pay' |
                             'reject_or_pay' | 'close_only' | 'informational_only' | 'none'
+                            Each control counts once, most specific first
+                            (pay, reject, settings, accept, close).
         emphasized_option : 'accept' | 'other' | 'equal' | 'none'
-                            'accept'  — accept button is filled/coloured, reject/settings not
-                            'other'   — reject/settings button is filled/coloured, accept not
-                            'equal'   — both buttons same fill (both coloured or both plain)
-                            'none'    — no reject/settings to compare, or no agree button
+                            'accept'  — accept button is filled, the alternative not
+                            'other'   — the alternative is filled, accept not
+                            'equal'   — both filled or both plain
+                            Following the reviewed crawls' convention, a lone accept
+                            button ('accept_only') is 'accept' and an informational
+                            notice is 'other'; otherwise 'none'.
         has_reject        : bool
         has_settings      : bool
     """
@@ -3200,11 +3598,10 @@ async def classify_cookie_notice(ctx: Page | Frame, lang: str = "en") -> dict:
         if not result:
             return _fallback
 
-        # When the notice is in an iframe, _CLASSIFY_JS computes position relative
-        # to the frame's local viewport.  Re-derive position from the <iframe>
-        # element's bounding box on the main page so it reflects the actual
-        # on-screen location (e.g. a bottom-strip iframe that fills its frame
-        # would give relY≈0.5 -> middle_overlay instead of bottom_overlay).
+        # When the notice is in an iframe, _CLASSIFY_JS measures it in the
+        # frame's own viewport. Translate the notice's box by the <iframe>'s
+        # position on the page and re-derive the position, so a bottom banner
+        # inside a full-screen consent iframe is still bottom_overlay.
         if isinstance(ctx, Frame) and result.get("position") != "none":
             try:
                 frame_el = await ctx.frame_element()
@@ -3212,26 +3609,23 @@ async def classify_cookie_notice(ctx: Page | Frame, lang: str = "en") -> dict:
                 if bb:
                     vp = ctx.page.viewport_size or {"width": 1280, "height": 720}
                     vw, vh = float(vp["width"]), float(vp["height"])
-                    mid_x = bb["x"] + bb["width"] / 2
-                    mid_y = bb["y"] + bb["height"] / 2
-                    rel_x, rel_y = mid_x / vw, mid_y / vh
-                    coverage = (bb["width"] * bb["height"]) / (vw * vh)
-                    is_small = coverage < 0.18
-                    in_corner_h = rel_x < 0.3 or rel_x > 0.7
-                    in_corner_v = rel_y < 0.25 or rel_y > 0.75
-                    is_tall = bb["height"] > bb["width"] * 1.5
-                    if is_small and in_corner_h and in_corner_v:
-                        result["position"] = "corner_overlay"
-                    elif is_tall and rel_x < 0.3:
-                        result["position"] = "left_overlay"
-                    elif is_tall and rel_x > 0.7:
-                        result["position"] = "right_overlay"
-                    elif rel_y < 0.35:
-                        result["position"] = "top_overlay"
-                    elif rel_y > 0.65:
-                        result["position"] = "bottom_overlay"
-                    else:
-                        result["position"] = "middle_overlay"
+                    fx, fy, fw, fh = (result.get("debug") or {}).get("rect") or [
+                        result.get("bbox_x") or 0,
+                        result.get("bbox_y") or 0,
+                        result.get("bbox_width") or bb["width"],
+                        result.get("bbox_height") or bb["height"],
+                    ]
+                    # Clip to the iframe, then place it on the page.
+                    fx0, fy0 = max(0.0, fx), max(0.0, fy)
+                    fx1, fy1 = min(fx + fw, bb["width"]), min(fy + fh, bb["height"])
+                    x, y, w, h = bb["x"] + fx0, bb["y"] + fy0, fx1 - fx0, fy1 - fy0
+                    left, top = max(0.0, x), max(0.0, y)
+                    right, bottom = min(x + w, vw), min(y + h, vh)
+                    if right > left and bottom > top:
+                        result["position"] = _position_from_box(x, y, w, h, vw, vh)
+                        if isinstance(result.get("debug"), dict):
+                            result["debug"]["page_rect"] = [x, y, w, h]
+                        result.update(bbox_x=left, bbox_y=top, bbox_width=right - left, bbox_height=bottom - top)
             except Exception:
                 pass  # keep frame-local position if override fails
 

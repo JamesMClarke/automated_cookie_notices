@@ -107,9 +107,15 @@ send a Safari user agent from a Chromium engine, a mismatch sites can detect.
 
 This is emulation, not a real phone. Sites that check device details more
 deeply can still tell, and Brave's mobile app may block differently from
-desktop Brave with a phone viewport. Cookie notice detection also ignores
-elements covering more than 60% of the viewport, which full-screen mobile
-banners can exceed.
+desktop Brave with a phone viewport.
+
+On phone-sized viewports (under 768px wide) the notice position is classified
+differently. Almost every notice spans the full width of a phone, so instead of
+splitting full-width notices into top/bottom, mobile uses edge attachment
+(bottom sheet → `bottom_overlay`, top bar → `top_overlay`), then the notice's
+vertical centre (floating card → `middle_overlay`). A notice covering at least
+85% of the screen is `overall`. Mobile `corner_overlay` is limited to small
+notices under 60% of the screen width.
 
 ### Navigation fallbacks
 
@@ -153,6 +159,24 @@ python reviewing/mark_classified.py results.db <scan_id> <field> <value>
 python reviewing/mark_verified.py results.db <scan_id> <1|0|NULL>
 python reviewing/mark_reject_verified.py results.db <scan_id> <1|0|NULL>
 ```
+
+## Detection benchmark
+
+`reviewing/detection_benchmark.py` re-visits every manually reviewed site from
+the earlier crawls and scores detection and classification against the
+reviewed labels. Use it to check a change to `chrome_scan.py` before running a
+crawl:
+
+```
+python reviewing/detection_benchmark.py run out/before.jsonl --impl saved/chrome_scan_old.py
+python reviewing/detection_benchmark.py run out/after.jsonl
+python reviewing/detection_benchmark.py report out/before.jsonl out/after.jsonl --confusion
+```
+
+Sites change over time, so compare runs made close together, not a single run
+against the original crawl. The labels are from desktop scans, so for mobile
+runs the position score isn't meaningful. The other fields are a reasonable
+proxy.
 
 ## Reporting
 
