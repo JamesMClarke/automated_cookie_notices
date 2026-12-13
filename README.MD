@@ -34,6 +34,25 @@ Also required:
   screen-reader transcripts — see `nvda_capture.py` for the IPC protocol it
   talks over.
 
+### Browsers and operating systems
+
+The scanners run on Windows, macOS and Linux and find Chrome and Brave
+automatically (`platform_support.py`). They check, in order:
+
+1. The `CHROME_PATH` / `BRAVE_PATH` environment variable, if set.
+2. The standard install locations for the OS: Program Files and LocalAppData
+   on Windows, `/Applications` and `~/Applications` on macOS, and executables on
+   `PATH` (`google-chrome`, `chromium`, `brave-browser`, ...) on Linux.
+
+The browser is looked up once at startup, and the scan header prints which
+executable and OS are in use. If the browser can't be found, the scan stops
+with a list of every location checked. A missing Brave doesn't affect
+Chrome-only runs.
+
+NVDA is Windows-only. `--nvda` is ignored, with a notice, on macOS and Linux.
+NVDA is looked up in Program Files; set `NVDA_PATH` to use a different
+install.
+
 ## Running a scan
 
 ```
@@ -42,13 +61,89 @@ python chrome_scan.py sites.csv results.db   # Chrome only
 python brave_scan.py sites.csv results.db    # Brave only
 ```
 
-Accessibility captures are off by default. Add `--accessibility` to run all
-of them, or pick individually with `--wave`, `--lighthouse` and `--nvda`
-(NVDA is Windows-only).
+`scan.py` deletes an existing database and artifacts directory at the given
+paths before it starts, unless `--resume` is passed. `--resume` skips
+URL/device runs that are already in the database.
+
+### Accessibility captures
+
+WAVE, Lighthouse and NVDA are **off by default**. Turn them on all at once or
+individually:
+
+```
+python scan.py sites.csv results.db --accessibility        # WAVE + Lighthouse + NVDA
+python scan.py sites.csv results.db --lighthouse --wave    # pick individually
+```
+
+The old `--no-wave` / `--no-lighthouse` / `--no-nvda` flags are still
+accepted, so existing commands keep working, but they no longer have any
+effect.
+
+### Desktop and mobile
+
+Scans emulate a desktop browser (1920×969 viewport) by default. To emulate a
+phone, use `--device`:
+
+```
+python scan.py sites.csv results.db --device mobile
+python scan.py sites.csv results.db --device both          # every URL on desktop and mobile
+python scan.py sites.csv results.db --device mobile --mobile-device "Galaxy S9+"
+```
+
+Mobile runs use one of Playwright's built-in device profiles, which sets the
+viewport, user agent, pixel density, touch input and mobile rendering
+(`devices.py`). The default profile is `Pixel 7`. It's an Android phone
+because both scanners run Chromium-based browsers, and an iPhone profile would
+send a Safari user agent from a Chromium engine, a mismatch sites can detect.
+
+- Each URL/device run is its own database row, tagged in the `device` column
+  (`desktop` or `mobile`). Mobile artifact folders end in `_mobile`.
+- Lighthouse uses `custom-config.mjs` for desktop and
+  `custom-config-mobile.mjs` (matching the Pixel 7) for mobile.
+- NVDA is skipped for mobile runs: a desktop screen reader on an emulated
+  phone page doesn't reflect mobile screen-reader use.
+- With `--device both`, Chrome scans each URL on desktop then mobile. Brave
+  scans every URL on desktop, then every URL on mobile.
+
+This is emulation, not a real phone. Sites that check device details more
+deeply can still tell, and Brave's mobile app may block differently from
+desktop Brave with a phone viewport. Cookie notice detection also ignores
+elements covering more than 60% of the viewport, which full-screen mobile
+banners can exceed.
+
+### Navigation fallbacks
+
+URLs from the Tranco CSV become `https://<domain>`. If that fails to load
+(DNS not resolved, TLS error, connection failure or timeout), the scanner
+retries, in order (`navigation.py`):
+
+```
+https://<domain> → https://www.<domain> → http://<domain> → http://www.<domain>
+```
+
+If the URL already starts with `www.`, the fallback tries it without `www.`
+instead.
+
+- Any HTTP response, including 4xx/5xx, counts as a load and is not retried.
+  A tab crash also stops the retries.
+- The URL that loaded is saved in the `nav_url` column. `url` stays as the
+  original input, so `nav_url != url` marks sites reached through a fallback.
+- If every attempt fails, `page_error` records the original URL's error, so
+  error categories stay comparable with earlier crawls.
+- In Chrome, the post-accept and post-reject sessions, Lighthouse and NVDA
+  reuse `nav_url` rather than retrying.
+- A site that is down costs up to four navigation timeouts before it's
+  recorded as an error.
+
+Both browsers launch with Chromium's HTTPS-First / HTTPS-Upgrades features
+disabled. Otherwise Chrome switches the `http://` fallbacks back to https, and
+the warning page it shows when that fails is reported as
+`ERR_BLOCKED_BY_CLIENT`. Brave's own Shields HTTPS upgrade may still affect
+some `http://` fallbacks; this was observed but not confirmed.
 
 Each script's module docstring has the full flag list (`--dwell`,
-`--timeout`, `--accessibility`, etc.) and describes the output layout under
-`artifacts/`.
+`--timeout`, `--no-reject`, `--debug`, etc.) and describes the output
+layout under `artifacts/`.
 
 ## Reviewing & correcting classifications
 

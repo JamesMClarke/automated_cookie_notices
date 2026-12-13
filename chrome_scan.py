@@ -62,6 +62,7 @@ from pathlib import Path
 from playwright.async_api import BrowserContext, Frame, Page, async_playwright
 
 from accessibility_options import accessibility_flags, add_accessibility_args
+from devices import add_device_args, context_options, devices_from_args, label, lighthouse_config
 from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
 from platform_support import LIGHTHOUSE_CMD, PLATFORM, find_browser, resolve_nvda_flag
@@ -743,7 +744,6 @@ def require_chrome() -> str:
 
 
 WAVE_JS_PATH = Path(__file__).parent / "wave.min.js"
-LH_CONFIG_PATH = Path(__file__).parent / "custom-config.mjs"
 
 DEBUGGING_PORT = 9223  # use 9223 to avoid clashing with a running Brave instance
 
@@ -1048,8 +1048,9 @@ def safe_dirname(url: str) -> str:
     return name[:80]
 
 
-def artifact_dir(artifacts_root: Path, scan_id: int, url: str) -> Path:
-    d = artifacts_root / f"{scan_id:05d}_{safe_dirname(url)}"
+def artifact_dir(artifacts_root: Path, scan_id: int, url: str, device: str = "desktop") -> Path:
+    suffix = "" if device == "desktop" else f"_{device}"
+    d = artifacts_root / f"{scan_id:05d}_{safe_dirname(url)}{suffix}"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -1201,6 +1202,7 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     existing = {row[1] for row in con.execute("PRAGMA table_info(chrome_scans)")}
     for col_name, col_def in [
         ("nav_url", "TEXT"),
+        ("device", "TEXT NOT NULL DEFAULT 'desktop'"),
         ("cookie_position", "TEXT"),
         ("cookie_control_type", "TEXT"),
         ("cookie_emphasized_option", "TEXT"),
@@ -1310,9 +1312,9 @@ def load_urls(csv_path: Path) -> list[str]:
 # Browser launch
 
 
-async def launch_chrome_fresh(playwright) -> tuple[BrowserContext, Path]:
+async def launch_chrome_fresh(playwright, device: str = "desktop") -> tuple[BrowserContext, Path]:
     """
-    Launch Chrome with a brand-new temp profile directory.
+    Launch Chrome with a brand-new temp profile directory, emulating `device`.
     Returns (context, profile_dir) — caller must close context and delete profile_dir.
     """
     profile_dir = Path(tempfile.mkdtemp(prefix="chrome_scan_"))
@@ -1322,7 +1324,7 @@ async def launch_chrome_fresh(playwright) -> tuple[BrowserContext, Path]:
         headless=False,
         args=LAUNCH_ARGS,
         bypass_csp=True,
-        viewport={"width": 1920, "height": 969},
+        **context_options(playwright, device),
     )
     # Mask the webdriver flag so sites like YouTube don't detect automation
     # and serve a blank or degraded page.
@@ -3296,6 +3298,7 @@ async def run_lighthouse(
     url: str,
     output_file: Path,
     screenshot_file: Path | None = None,
+    device: str = "desktop",
 ) -> float | None:
     """
     Run Lighthouse against the already-open Chrome instance and save the
@@ -3309,7 +3312,7 @@ async def run_lighthouse(
             url,
             "--output=json",
             f"--output-path={output_file}",
-            f"--config-path={LH_CONFIG_PATH}",
+            f"--config-path={lighthouse_config(device)}",
             f"--port={DEBUGGING_PORT}",
             "--chrome-flags=",
             "--quiet",
@@ -3562,15 +3565,19 @@ async def scan_url(
     run_lighthouse_flag: bool = False,
     run_nvda_flag: bool = False,
     with_reject: bool = False,
+    device: str = "desktop",
 ) -> dict:
-    art_dir = artifact_dir(artifacts_root, scan_id, url)
+    art_dir = artifact_dir(artifacts_root, scan_id, url, device)
+    # NVDA reads the desktop browser; it says nothing about mobile screen readers.
+    if device != "desktop":
+        run_nvda_flag = False
 
     # PRE-ACCEPT SESSION
     # Fresh Chrome profile: completely clean cookies, cache, history.
     # Corresponds to the "Clear Cookies and Cache" -> "Open Each Website and Wait"
     # steps in the Pre-Accept box of the diagram.
     pre_net_log: list[dict] = []
-    context_pre, profile_pre = await launch_chrome_fresh(playwright)
+    context_pre, profile_pre = await launch_chrome_fresh(playwright, device)
     http_status: int | None = None
     nav_error: str | None = None
     # URL that actually loaded (may be a www./http:// fallback of `url`).
@@ -3672,6 +3679,7 @@ async def scan_url(
                         run_wave_flag,
                         run_lighthouse_flag,
                         run_nvda_flag,
+                        device=device,
                     )
                 except Exception as _crash_exc:
                     _emsg = str(_crash_exc).splitlines()[0]
@@ -3686,6 +3694,7 @@ async def scan_url(
     cls = cookie_info or {}
     base_result = {
         "url": url,
+        "device": device,
         "nav_url": nav_url,
         "http_status": http_status,
         "error": nav_error,
@@ -3739,7 +3748,7 @@ async def scan_url(
     click_attempted: bool = False  # True when a button was found+clicked
     post: dict | None = None
 
-    context_post, profile_post = await launch_chrome_fresh(playwright)
+    context_post, profile_post = await launch_chrome_fresh(playwright, device)
     try:
         page_post = await context_post.new_page()
         page_post.set_default_timeout(15_000)
@@ -3882,6 +3891,7 @@ async def scan_url(
                         run_wave_flag,
                         run_lighthouse_flag,
                         False,
+                        device=device,
                     )
                 else:
                     # Either a click was attempted but unconfirmed, or no button was
@@ -3899,6 +3909,7 @@ async def scan_url(
                         run_wave_flag,
                         run_lighthouse_flag,
                         False,
+                        device=device,
                     )
     except Exception as _crash_exc:
         _emsg = str(_crash_exc).splitlines()[0]
@@ -3917,7 +3928,7 @@ async def scan_url(
     post_reject: dict | None = None
 
     if with_reject and cookie_detected and not is_error_page:
-        context_reject, profile_reject = await launch_chrome_fresh(playwright)
+        context_reject, profile_reject = await launch_chrome_fresh(playwright, device)
         try:
             page_reject = await context_reject.new_page()
             page_reject.set_default_timeout(15_000)
@@ -4118,6 +4129,7 @@ async def scan_url(
                             run_wave_flag,
                             run_lighthouse_flag,
                             False,
+                            device=device,
                         )
                     else:
                         # Either a click was attempted but unconfirmed, or no button was
@@ -4135,6 +4147,7 @@ async def scan_url(
                             run_wave_flag,
                             run_lighthouse_flag,
                             False,
+                            device=device,
                         )
         except Exception as _crash_exc:
             _emsg = str(_crash_exc).splitlines()[0]
@@ -4224,6 +4237,7 @@ async def _capture_phase(
     run_wave_flag: bool,
     run_lighthouse_flag: bool,
     run_nvda_flag: bool = False,
+    device: str = "desktop",
 ) -> dict:
     phase = _empty_phase()
 
@@ -4265,6 +4279,7 @@ async def _capture_phase(
             url,
             lh_path,
             screenshot_file=art_dir / f"lighthouse_{prefix}.png",
+            device=device,
         )
         phase["lh_path"] = str(lh_path) if phase["lh_score"] is not None else None
         print(f"       [+] Lighthouse {prefix}: {phase['lh_score']}")
@@ -4295,13 +4310,14 @@ async def chrome_process_url(
     run_lighthouse_flag: bool = False,
     run_nvda_flag: bool = False,
     with_reject: bool = False,
+    device: str = "desktop",
 ) -> int:
-    """Scan one URL with Chrome, write results to DB, return scan_id."""
+    """Scan one URL with Chrome on `device`, write results to DB, return scan_id."""
     cur = con.execute(
-        """INSERT INTO chrome_scans (url, scanned_at, is_error_page,
+        """INSERT INTO chrome_scans (url, device, scanned_at, is_error_page,
                cookie_notice_detected, cookie_notice_accepted, cookie_accept_attempted)
-           VALUES (?, ?, 0, 0, 0, 0)""",
-        (url, datetime.now(timezone.utc).isoformat()),
+           VALUES (?, ?, ?, 0, 0, 0, 0)""",
+        (url, device, datetime.now(timezone.utc).isoformat()),
     )
     scan_id = cur.lastrowid
     con.commit()
@@ -4318,6 +4334,7 @@ async def chrome_process_url(
             run_lighthouse_flag=run_lighthouse_flag,
             run_nvda_flag=run_nvda_flag,
             with_reject=with_reject,
+            device=device,
         )
     except Exception as _fatal:
         _emsg = str(_fatal).splitlines()[0]
@@ -4522,6 +4539,7 @@ async def chrome_main(
     run_lighthouse_flag: bool = False,
     run_nvda_flag: bool = False,
     with_reject: bool = False,
+    devices: list[str] | tuple[str, ...] = ("desktop",),
 ) -> None:
     chrome_path = require_chrome()
     run_nvda_flag = resolve_nvda_flag(run_nvda_flag)
@@ -4544,18 +4562,22 @@ async def chrome_main(
     print(f"  WAVE:        {'yes' if run_wave_flag else 'no'}")
     print(f"  Lighthouse:  {'yes' if run_lighthouse_flag else 'no'}")
     print(f"  NVDA:        {'yes' if run_nvda_flag else 'no'}")
-    print(f"  Reject scan: {'yes' if with_reject else 'no'}\n")
+    print(f"  Reject scan: {'yes' if with_reject else 'no'}")
+    print(f"  Devices:     {', '.join(d + label(d) for d in devices)}\n")
+
+    # Each URL is scanned once per device, desktop then mobile.
+    jobs = [(url, device) for url in urls for device in devices]
 
     async with async_playwright() as p:
         try:
-            for i, url in enumerate(urls, 1):
-                print(f"[{i}/{len(urls)}] {url}")
+            for i, (url, device) in enumerate(jobs, 1):
+                print(f"[{i}/{len(jobs)}] {url}{label(device)}")
 
                 cur = con.execute(
-                    """INSERT INTO chrome_scans (url, scanned_at, is_error_page,
+                    """INSERT INTO chrome_scans (url, device, scanned_at, is_error_page,
                            cookie_notice_detected, cookie_notice_accepted)
-                       VALUES (?, ?, 0, 0, 0)""",
-                    (url, datetime.now(timezone.utc).isoformat()),
+                       VALUES (?, ?, ?, 0, 0, 0)""",
+                    (url, device, datetime.now(timezone.utc).isoformat()),
                 )
                 scan_id = cur.lastrowid
                 con.commit()
@@ -4571,6 +4593,7 @@ async def chrome_main(
                     run_lighthouse_flag=run_lighthouse_flag,
                     run_nvda_flag=run_nvda_flag,
                     with_reject=with_reject,
+                    device=device,
                 )
 
                 pre = stats["pre"]
@@ -4749,6 +4772,7 @@ if __name__ == "__main__":
         help="Seconds to dwell after cookie acceptance for post-accept captures (default: 60)",
     )
     add_accessibility_args(parser)
+    add_device_args(parser)
     parser.add_argument(
         "--no-reject",
         action="store_true",
@@ -4779,5 +4803,6 @@ if __name__ == "__main__":
             dwell=args.dwell,
             **accessibility_flags(args),
             with_reject=not args.no_reject,
+            devices=devices_from_args(args),
         )
     )

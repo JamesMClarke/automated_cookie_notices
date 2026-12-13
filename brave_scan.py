@@ -57,6 +57,7 @@ from pathlib import Path
 from playwright.async_api import BrowserContext, Page, async_playwright
 
 from accessibility_options import accessibility_flags, add_accessibility_args
+from devices import add_device_args, context_options, devices_from_args, label, lighthouse_config
 from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
 from platform_support import LIGHTHOUSE_CMD, PLATFORM, find_browser, resolve_nvda_flag
@@ -87,7 +88,6 @@ def require_brave() -> str:
 
 GOLDEN_PROFILE_DIR = Path(__file__).parent / ".brave_golden_profile"
 WAVE_JS_PATH = Path(__file__).parent / "wave.min.js"
-LH_CONFIG_PATH = Path(__file__).parent / "custom-config.mjs"
 FILTER_LIST_WAIT = 20
 
 LAUNCH_ARGS = [
@@ -124,8 +124,9 @@ def safe_dirname(url: str) -> str:
     return name[:80]
 
 
-def artifact_dir(artifacts_root: Path, scan_id: int, url: str) -> Path:
-    d = artifacts_root / f"{scan_id:05d}_{safe_dirname(url)}"
+def artifact_dir(artifacts_root: Path, scan_id: int, url: str, device: str = "desktop") -> Path:
+    suffix = "" if device == "desktop" else f"_{device}"
+    d = artifacts_root / f"{scan_id:05d}_{safe_dirname(url)}{suffix}"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -197,6 +198,8 @@ def init_db(db_path: Path) -> sqlite3.Connection:
         con.execute("ALTER TABLE brave_scans ADD COLUMN nvda_path TEXT")
     if "nav_url" not in existing:
         con.execute("ALTER TABLE brave_scans ADD COLUMN nav_url TEXT")
+    if "device" not in existing:
+        con.execute("ALTER TABLE brave_scans ADD COLUMN device TEXT NOT NULL DEFAULT 'desktop'")
     con.commit()
     return con
 
@@ -285,7 +288,7 @@ async def ensure_golden_profile() -> None:
 # Browser launch
 
 
-async def launch_brave(playwright) -> tuple[BrowserContext, Page]:
+async def launch_brave(playwright, device: str = "desktop") -> tuple[BrowserContext, Page]:
     await ensure_golden_profile()
     run_profile = _make_run_profile()
     context: BrowserContext = await playwright.chromium.launch_persistent_context(
@@ -295,7 +298,7 @@ async def launch_brave(playwright) -> tuple[BrowserContext, Page]:
         args=LAUNCH_ARGS,
         ignore_default_args=IGNORE_DEFAULT_ARGS,
         bypass_csp=True,
-        viewport={"width": 1920, "height": 969},
+        **context_options(playwright, device),
     )
     page = await context.new_page()
     return context, page
@@ -362,6 +365,7 @@ async def run_lighthouse(
     url: str,
     output_path: Path,
     screenshot_file: Path | None = None,
+    device: str = "desktop",
 ) -> float | None:
     """
     Run a Lighthouse accessibility audit against the already-open Brave instance
@@ -380,7 +384,7 @@ async def run_lighthouse(
             url,
             "--output=json",
             f"--output-path={lh_json}",
-            f"--config-path={LH_CONFIG_PATH}",
+            f"--config-path={lighthouse_config(device)}",
             "--port=9222",  # attach to our running Brave instance
             "--chrome-flags=",  # don't launch a new browser
             "--quiet",
@@ -497,7 +501,11 @@ async def scan_url(
     run_wave_flag: bool = False,
     run_lighthouse_flag: bool = False,
     run_nvda_flag: bool = False,
+    device: str = "desktop",
 ) -> dict:
+    # NVDA reads the desktop browser; it says nothing about mobile screen readers.
+    if device != "desktop":
+        run_nvda_flag = False
     page = await context.new_page()
     page.set_default_timeout(15_000)
     cdp = await context.new_cdp_session(page)
@@ -571,7 +579,7 @@ async def scan_url(
             is_error_page = True
             nav_error = nav_error or "ERR_OUT_OF_MEMORY"
         else:
-            art_dir = artifact_dir(artifacts_root, scan_id, url)
+            art_dir = artifact_dir(artifacts_root, scan_id, url, device)
 
             # HTML and Screenshot
             html_path = await capture_html(page, art_dir / "page.html")
@@ -599,6 +607,7 @@ async def scan_url(
                     nav_url,
                     art_dir,
                     screenshot_file=art_dir / "brave_lighthouse.png",
+                    device=device,
                 )
                 if lh_score is not None:
                     lighthouse_path = str(art_dir / "lighthouse.json")
@@ -614,7 +623,7 @@ async def scan_url(
 
     # Screenshot and HTML for error pages
     if is_error_page:
-        art_dir = artifact_dir(artifacts_root, scan_id, url)
+        art_dir = artifact_dir(artifacts_root, scan_id, url, device)
         screenshot_path = await capture_screenshot(page, art_dir / "screenshot.png")
         html_path = await capture_html(page, art_dir / "page.html")
 
@@ -630,6 +639,7 @@ async def scan_url(
 
     return {
         "url": url,
+        "device": device,
         "nav_url": nav_url,
         "http_status": http_status,
         "error": nav_error,
@@ -661,13 +671,17 @@ async def brave_process_url(
     run_wave_flag: bool = False,
     run_lighthouse_flag: bool = False,
     run_nvda_flag: bool = False,
+    device: str = "desktop",
 ) -> int:
-    """Scan one URL with Brave, write results to DB, return scan_id."""
+    """Scan one URL with Brave on `device`, write results to DB, return scan_id.
+
+    `context` must have been launched for the same device (launch_brave(p, device)).
+    """
     cur = con.execute(
-        """INSERT INTO brave_scans (url, scanned_at, is_error_page,
+        """INSERT INTO brave_scans (url, device, scanned_at, is_error_page,
                total_requests, blocked_count, block_rate_pct)
-           VALUES (?, ?, 0, 0, 0, 0.0)""",
-        (url, datetime.now(timezone.utc).isoformat()),
+           VALUES (?, ?, ?, 0, 0, 0, 0.0)""",
+        (url, device, datetime.now(timezone.utc).isoformat()),
     )
     scan_id = cur.lastrowid
     con.commit()
@@ -683,6 +697,7 @@ async def brave_process_url(
             run_wave_flag=run_wave_flag,
             run_lighthouse_flag=run_lighthouse_flag,
             run_nvda_flag=run_nvda_flag,
+            device=device,
         )
     except Exception as _fatal:
         _emsg = str(_fatal).splitlines()[0]
@@ -785,6 +800,7 @@ async def brave_main(
     run_wave_flag: bool,
     run_lighthouse_flag: bool,
     run_nvda_flag: bool = False,
+    devices: list[str] | tuple[str, ...] = ("desktop",),
 ) -> None:
     brave_path = require_brave()
     run_nvda_flag = resolve_nvda_flag(run_nvda_flag)
@@ -806,113 +822,119 @@ async def brave_main(
     print(f"  Timeout:     {timeout}s  |  Dwell: {dwell}s")
     print(f"  WAVE:        {'yes' if run_wave_flag else 'no'}")
     print(f"  Lighthouse:  {'yes' if run_lighthouse_flag else 'no'}")
-    print(f"  NVDA:        {'yes' if run_nvda_flag else 'no'}\n")
+    print(f"  NVDA:        {'yes' if run_nvda_flag else 'no'}")
+    print(f"  Devices:     {', '.join(d + label(d) for d in devices)}\n")
 
     async with async_playwright() as p:
-        context, _ = await launch_brave(p)
         try:
-            for i, url in enumerate(urls, 1):
-                print(f"[{i}/{len(urls)}] {url}")
+            # One Brave context per device; every URL runs on desktop, then mobile.
+            for device in devices:
+                context, _ = await launch_brave(p, device)
+                try:
+                    for i, url in enumerate(urls, 1):
+                        print(f"[{i}/{len(urls)}] {url}{label(device)}")
 
-                # Insert placeholder row to get scan_id before scan starts
-                cur = con.execute(
-                    """INSERT INTO brave_scans (url, scanned_at, is_error_page,
-                           total_requests, blocked_count, block_rate_pct)
-                       VALUES (?, ?, 0, 0, 0, 0.0)""",
-                    (url, datetime.now(timezone.utc).isoformat()),
-                )
-                scan_id = cur.lastrowid
-                con.commit()
+                        # Insert placeholder row to get scan_id before scan starts
+                        cur = con.execute(
+                            """INSERT INTO brave_scans (url, device, scanned_at, is_error_page,
+                                   total_requests, blocked_count, block_rate_pct)
+                               VALUES (?, ?, ?, 0, 0, 0, 0.0)""",
+                            (url, device, datetime.now(timezone.utc).isoformat()),
+                        )
+                        scan_id = cur.lastrowid
+                        con.commit()
 
-                stats = await scan_url(
-                    context,
-                    url,
-                    artifacts_root,
-                    scan_id,
-                    timeout=timeout,
-                    dwell=dwell,
-                    run_wave_flag=run_wave_flag,
-                    run_lighthouse_flag=run_lighthouse_flag,
-                    run_nvda_flag=run_nvda_flag,
-                )
-                ws = stats["wave_stats"]
+                        stats = await scan_url(
+                            context,
+                            url,
+                            artifacts_root,
+                            scan_id,
+                            timeout=timeout,
+                            dwell=dwell,
+                            run_wave_flag=run_wave_flag,
+                            run_lighthouse_flag=run_lighthouse_flag,
+                            run_nvda_flag=run_nvda_flag,
+                            device=device,
+                        )
+                        ws = stats["wave_stats"]
 
-                con.execute(
-                    """UPDATE brave_scans SET
-                           nav_url = ?,
-                           http_status            = ?,
-                           page_error             = ?,
-                           is_error_page          = ?,
-                           total_requests         = ?,
-                           blocked_count          = ?,
-                           block_rate_pct         = ?,
-                           screenshot_path        = ?,
-                           html_path              = ?,
-                           wave_error             = ?,
-                           wave_contrast          = ?,
-                           wave_alert             = ?,
-                           wave_feature           = ?,
-                           wave_structure         = ?,
-                           wave_aria              = ?,
-                           lh_accessibility_score = ?,
-                           lighthouse_path        = ?,
-                           nvda_path              = ?
-                       WHERE id = ?""",
-                    (
-                        stats.get("nav_url"),
-                        stats["http_status"],
-                        stats["error"],
-                        1 if stats["is_error_page"] else 0,
-                        stats["total_requests"],
-                        stats["blocked_requests"],
-                        stats["block_rate_pct"],
-                        stats["screenshot_path"],
-                        stats["html_path"],
-                        ws.get("error"),
-                        ws.get("contrast"),
-                        ws.get("alert"),
-                        ws.get("feature"),
-                        ws.get("structure"),
-                        ws.get("aria"),
-                        stats["lh_score"],
-                        stats["lighthouse_path"],
-                        stats["nvda_path"],
-                        scan_id,
-                    ),
-                )
-                if stats["blocked_details"]:
-                    con.executemany(
-                        """INSERT INTO brave_blocked_requests
-                               (scan_id, blocked_url, resource_type, initiator,
-                                blocked_reason, error_text)
-                           VALUES (?, ?, ?, ?, ?, ?)""",
-                        [
+                        con.execute(
+                            """UPDATE brave_scans SET
+                                   nav_url = ?,
+                                   http_status            = ?,
+                                   page_error             = ?,
+                                   is_error_page          = ?,
+                                   total_requests         = ?,
+                                   blocked_count          = ?,
+                                   block_rate_pct         = ?,
+                                   screenshot_path        = ?,
+                                   html_path              = ?,
+                                   wave_error             = ?,
+                                   wave_contrast          = ?,
+                                   wave_alert             = ?,
+                                   wave_feature           = ?,
+                                   wave_structure         = ?,
+                                   wave_aria              = ?,
+                                   lh_accessibility_score = ?,
+                                   lighthouse_path        = ?,
+                                   nvda_path              = ?
+                               WHERE id = ?""",
                             (
+                                stats.get("nav_url"),
+                                stats["http_status"],
+                                stats["error"],
+                                1 if stats["is_error_page"] else 0,
+                                stats["total_requests"],
+                                stats["blocked_requests"],
+                                stats["block_rate_pct"],
+                                stats["screenshot_path"],
+                                stats["html_path"],
+                                ws.get("error"),
+                                ws.get("contrast"),
+                                ws.get("alert"),
+                                ws.get("feature"),
+                                ws.get("structure"),
+                                ws.get("aria"),
+                                stats["lh_score"],
+                                stats["lighthouse_path"],
+                                stats["nvda_path"],
                                 scan_id,
-                                r["blocked_url"],
-                                r.get("resource_type"),
-                                r.get("initiator"),
-                                r.get("blocked_reason"),
-                                r.get("error_text"),
+                            ),
+                        )
+                        if stats["blocked_details"]:
+                            con.executemany(
+                                """INSERT INTO brave_blocked_requests
+                                       (scan_id, blocked_url, resource_type, initiator,
+                                        blocked_reason, error_text)
+                                   VALUES (?, ?, ?, ?, ?, ?)""",
+                                [
+                                    (
+                                        scan_id,
+                                        r["blocked_url"],
+                                        r.get("resource_type"),
+                                        r.get("initiator"),
+                                        r.get("blocked_reason"),
+                                        r.get("error_text"),
+                                    )
+                                    for r in stats["blocked_details"]
+                                ],
                             )
-                            for r in stats["blocked_details"]
-                        ],
-                    )
-                con.commit()
+                        con.commit()
 
-                if stats["is_error_page"]:
-                    print(f"       -> error [HTTP {stats['http_status']}] [scan_id={scan_id}]")
-                else:
-                    print(
-                        f"       -> {stats['blocked_requests']} blocked / "
-                        f"{stats['total_requests']} total "
-                        f"({stats['block_rate_pct']}%) | "
-                        f"WAVE errors: {ws.get('error')} | "
-                        f"LH: {stats['lh_score']} "
-                        f"[scan_id={scan_id}]"
-                    )
+                        if stats["is_error_page"]:
+                            print(f"       -> error [HTTP {stats['http_status']}] [scan_id={scan_id}]")
+                        else:
+                            print(
+                                f"       -> {stats['blocked_requests']} blocked / "
+                                f"{stats['total_requests']} total "
+                                f"({stats['block_rate_pct']}%) | "
+                                f"WAVE errors: {ws.get('error')} | "
+                                f"LH: {stats['lh_score']} "
+                                f"[scan_id={scan_id}]"
+                            )
+                finally:
+                    await context.close()
         finally:
-            await context.close()
             con.close()
 
     print(f"\n[+] Done. Results saved to {db_path}")
@@ -942,6 +964,7 @@ if __name__ == "__main__":
         help="Seconds to dwell after page load (default: 60)",
     )
     add_accessibility_args(parser)
+    add_device_args(parser)
     args = parser.parse_args()
 
     if not args.csv.exists():
@@ -958,5 +981,6 @@ if __name__ == "__main__":
             args.timeout,
             args.dwell,
             **accessibility_flags(args),
+            devices=devices_from_args(args),
         )
     )

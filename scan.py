@@ -38,14 +38,15 @@ from chrome_scan import (
 from chrome_scan import (
     init_db as chrome_init_db,
 )
+from devices import add_device_args, devices_from_args, label
 from platform_support import PLATFORM, resolve_nvda_flag
 
 
-def get_scanned_urls(con, table: str) -> set[str]:
-    """Return the set of URLs already present in the given scan table."""
+def get_scanned_urls(con, table: str) -> set[tuple[str, str]]:
+    """Return the (url, device) pairs already present in the given scan table."""
     try:
-        rows = con.execute(f"SELECT DISTINCT url FROM {table}").fetchall()  # noqa: S608
-        return {row[0] for row in rows}
+        rows = con.execute(f"SELECT DISTINCT url, device FROM {table}").fetchall()  # noqa: S608
+        return {(row[0], row[1]) for row in rows}
     except Exception:
         return set()
 
@@ -64,6 +65,7 @@ async def main(
     run_chrome: bool,
     resume: bool,
     with_reject: bool = True,
+    devices: list[str] | tuple[str, ...] = ("desktop",),
 ) -> None:
     # Resolve browsers up front so a missing install fails here, not per URL.
     browser_paths = []
@@ -95,8 +97,10 @@ async def main(
         chrome_con = chrome_init_db(db_path)
 
     # Build per-scanner skip sets when resuming.
-    chrome_done: set[str] = get_scanned_urls(chrome_con, "chrome_scans") if (resume and run_chrome) else set()  # type: ignore[possibly-undefined]
-    brave_done: set[str] = get_scanned_urls(brave_con, "brave_scans") if (resume and run_brave) else set()  # type: ignore[possibly-undefined]
+    chrome_done: set[tuple[str, str]] = (
+        get_scanned_urls(chrome_con, "chrome_scans") if (resume and run_chrome) else set()
+    )  # type: ignore[possibly-undefined]
+    brave_done: set[tuple[str, str]] = get_scanned_urls(brave_con, "brave_scans") if (resume and run_brave) else set()  # type: ignore[possibly-undefined]
 
     chrome_shared = dict(
         timeout=timeout,
@@ -117,7 +121,11 @@ async def main(
         skipped_chrome = len(chrome_done) if run_chrome else 0
         skipped_brave = len(brave_done) if run_brave else 0
         remaining = [
-            u for u in urls if (not run_chrome or u not in chrome_done) or (not run_brave or u not in brave_done)
+            u
+            for u in urls
+            if any(
+                (run_chrome and (u, d) not in chrome_done) or (run_brave and (u, d) not in brave_done) for d in devices
+            )
         ]
     else:
         skipped_chrome = skipped_brave = 0
@@ -140,9 +148,10 @@ async def main(
     print(f"  Brave scan:  {'yes' if run_brave else 'no'}")
     print(f"  Chrome scan: {'yes' if run_chrome else 'no'}")
     print(f"  Reject scan: {'yes' if with_reject else 'no'}")
+    print(f"  Devices:     {', '.join(d + label(d) for d in devices)}")
     print(f"  Resume:      {'yes' if resume else 'no'}")
     if resume:
-        print(f"  Skipping:    {skipped_chrome} chrome / {skipped_brave} brave already-scanned URLs")
+        print(f"  Skipping:    {skipped_chrome} chrome / {skipped_brave} brave already-scanned URL/device runs")
     print(f"  Debug:       {'yes' if chrome_scan.DEBUG else 'no'}\n")
 
     async with async_playwright() as p:
@@ -150,24 +159,30 @@ async def main(
             for i, url in enumerate(remaining, 1):
                 print(f"[{i}/{len(remaining)}] {url}")
 
-                if run_chrome and url not in chrome_done:
-                    try:
-                        await chrome_process_url(chrome_con, p, url, chrome_artifacts, **chrome_shared)
-                    except Exception as _e:
-                        print(f"  [chrome] unhandled error for {url}: {str(_e).splitlines()[0]}")
-                elif run_chrome:
-                    print("  [chrome] skipping (already scanned)")
+                for device in devices:
+                    tag = label(device)
+                    if run_chrome and (url, device) not in chrome_done:
+                        try:
+                            await chrome_process_url(
+                                chrome_con, p, url, chrome_artifacts, device=device, **chrome_shared
+                            )
+                        except Exception as _e:
+                            print(f"  [chrome{tag}] unhandled error for {url}: {str(_e).splitlines()[0]}")
+                    elif run_chrome:
+                        print(f"  [chrome{tag}] skipping (already scanned)")
 
-                if run_brave and url not in brave_done:
-                    brave_context, _ = await launch_brave(p)
-                    try:
-                        await brave_process_url(brave_con, brave_context, url, brave_artifacts, **brave_shared)
-                    except Exception as _e:
-                        print(f"  [brave]  unhandled error for {url}: {str(_e).splitlines()[0]}")
-                    finally:
-                        await brave_context.close()
-                elif run_brave:
-                    print("  [brave]  skipping (already scanned)")
+                    if run_brave and (url, device) not in brave_done:
+                        brave_context, _ = await launch_brave(p, device)
+                        try:
+                            await brave_process_url(
+                                brave_con, brave_context, url, brave_artifacts, device=device, **brave_shared
+                            )
+                        except Exception as _e:
+                            print(f"  [brave{tag}]  unhandled error for {url}: {str(_e).splitlines()[0]}")
+                        finally:
+                            await brave_context.close()
+                    elif run_brave:
+                        print(f"  [brave{tag}]  skipping (already scanned)")
         finally:
             if run_brave:
                 brave_con.close()
@@ -197,6 +212,7 @@ if __name__ == "__main__":
         "--chrome-dwell", type=int, default=60, help="Seconds Chrome dwells after cookie acceptance (default: 60)"
     )
     add_accessibility_args(parser)
+    add_device_args(parser)
     parser.add_argument(
         "--no-reject",
         action="store_true",
@@ -252,5 +268,6 @@ if __name__ == "__main__":
             run_chrome=not args.brave_only,
             resume=args.resume,
             with_reject=not args.no_reject,
+            devices=devices_from_args(args),
         )
     )
