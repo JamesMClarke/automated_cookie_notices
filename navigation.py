@@ -53,19 +53,29 @@ def candidate_urls(url: str) -> list[str]:
 
 
 async def _settle(page: Page) -> None:
-    """Load about:blank so a failed attempt's chrome-error:// page has finished.
+    """Let a failed attempt's chrome-error:// page finish loading.
 
-    Chrome commits its error page shortly after page.goto() raises. If the next
-    goto() starts before that, it is aborted with "interrupted by another
-    navigation to chrome-error://chromewebdata/". Navigating to about:blank
-    first (retried once, since it can be interrupted the same way) avoids that.
+    Chrome commits its error page shortly after page.goto() raises. A goto()
+    started before that is aborted with "interrupted by another navigation".
+    Starting yet another navigation (e.g. about:blank) only moves the race, so
+    wait for the pending load to complete instead.
     """
-    for _ in range(2):
+    try:
+        await page.wait_for_load_state("load", timeout=5_000)
+    except Exception:
+        pass
+
+
+async def _goto(page: Page, url: str, timeout_ms: int) -> Response | None:
+    """page.goto(), retried up to twice if a stray navigation interrupts it."""
+    for attempt in range(3):
         try:
-            await page.goto("about:blank", timeout=5_000)
-            return
-        except Exception:
-            pass
+            return await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+        except Exception as e:
+            if "interrupted by another navigation" not in str(e) or attempt == 2:
+                raise
+            await _settle(page)
+    return None  # unreachable
 
 
 async def goto_with_fallback(
@@ -97,7 +107,7 @@ async def goto_with_fallback(
             if on_retry is not None:
                 on_retry()
         try:
-            response = await page.goto(candidate, wait_until="domcontentloaded", timeout=timeout_ms)
+            response = await _goto(page, candidate, timeout_ms)
             attempts.append({"url": candidate, "error": None})
             if i > 0:
                 print(f"       [+] Fallback succeeded: {candidate}")

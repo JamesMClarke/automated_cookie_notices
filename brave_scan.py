@@ -33,7 +33,8 @@ Usage:
     python brave_shields_test.py sites.csv results.db --no-wave
 
 Notes:
-    - Set BRAVE_PATH below to match your OS.
+    - Brave is auto-detected for Windows/macOS/Linux; set the BRAVE_PATH
+      environment variable to use a non-standard install.
     - Brave must NOT be running before the script starts.
     - Delete .brave_golden_profile/ to force a profile rebuild.
 """
@@ -46,10 +47,6 @@ import re
 import shutil
 import sqlite3
 import sys
-
-# On Windows, npm CLIs are installed as .cmd files which CreateProcess won't
-# resolve without the shell — use the .cmd suffix directly instead.
-_LH_CMD = "lighthouse.cmd" if sys.platform == "win32" else "lighthouse"
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -59,29 +56,31 @@ from playwright.async_api import BrowserContext, Page, async_playwright
 
 from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
+from platform_support import LIGHTHOUSE_CMD, PLATFORM, find_browser, resolve_nvda_flag
 
 # Configuration
 
 
-def _find_brave() -> str:
-    import os
-    import sys
-
-    if sys.platform == "win32":
-        candidates = [
-            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ]
-        for p in candidates:
-            if os.path.exists(p):
-                return p
-        raise FileNotFoundError("Brave not found. Checked:\n" + "\n".join(f"  {p}" for p in candidates))
-    if sys.platform == "darwin":
-        return "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
-    return "/usr/bin/brave-browser"  # Linux
+# Brave executable. None = auto-detect for this OS (see platform_support.py).
+BRAVE_PATH: str | None = None
 
 
-BRAVE_PATH = _find_brave()
+def resolve_brave_path() -> str:
+    """Return BRAVE_PATH, auto-detecting it for this OS on first use."""
+    global BRAVE_PATH
+    if BRAVE_PATH is None:
+        BRAVE_PATH = find_browser("brave")
+    return BRAVE_PATH
+
+
+def require_brave() -> str:
+    """Resolve the Brave executable before scanning, or exit with the reason."""
+    try:
+        return resolve_brave_path()
+    except FileNotFoundError as e:
+        print(f"[!] {e}")
+        sys.exit(1)
+
 
 GOLDEN_PROFILE_DIR = Path(__file__).parent / ".brave_golden_profile"
 WAVE_JS_PATH = Path(__file__).parent / "wave.min.js"
@@ -240,7 +239,7 @@ async def _bootstrap_golden_profile() -> None:
     async with async_playwright() as p:
         context = await p.chromium.launch_persistent_context(
             user_data_dir=str(GOLDEN_PROFILE_DIR),
-            executable_path=BRAVE_PATH,
+            executable_path=resolve_brave_path(),
             headless=False,
             args=LAUNCH_ARGS,
             ignore_default_args=IGNORE_DEFAULT_ARGS,
@@ -288,7 +287,7 @@ async def launch_brave(playwright) -> tuple[BrowserContext, Page]:
     run_profile = _make_run_profile()
     context: BrowserContext = await playwright.chromium.launch_persistent_context(
         user_data_dir=str(run_profile),
-        executable_path=BRAVE_PATH,
+        executable_path=resolve_brave_path(),
         headless=False,
         args=LAUNCH_ARGS,
         ignore_default_args=IGNORE_DEFAULT_ARGS,
@@ -374,7 +373,7 @@ async def run_lighthouse(
 
     try:
         result = await asyncio.create_subprocess_exec(
-            _LH_CMD,
+            LIGHTHOUSE_CMD,
             url,
             "--output=json",
             f"--output-path={lh_json}",
@@ -442,7 +441,7 @@ async def run_lighthouse(
             return score
 
     except FileNotFoundError:
-        print(f"       [!] Lighthouse not found ({_LH_CMD}) — install with: npm install -g lighthouse")
+        print(f"       [!] Lighthouse not found ({LIGHTHOUSE_CMD}) — install with: npm install -g lighthouse")
     except asyncio.TimeoutError:
         print("       [!] Lighthouse timed out")
     except Exception as e:
@@ -784,6 +783,8 @@ async def brave_main(
     run_lighthouse_flag: bool,
     run_nvda_flag: bool = True,
 ) -> None:
+    brave_path = require_brave()
+    run_nvda_flag = resolve_nvda_flag(run_nvda_flag)
     urls = load_urls(csv_path)
     if not urls:
         print("[!] No URLs found in CSV — exiting.")
@@ -795,6 +796,7 @@ async def brave_main(
     print(f"\n{'=' * 60}")
     print("  Brave Shields + Accessibility Scanner")
     print(f"{'=' * 60}")
+    print(f"  Browser:     {brave_path}  ({PLATFORM})")
     print(f"  Input:       {csv_path}  ({len(urls)} URLs)")
     print(f"  Database:    {db_path}")
     print(f"  Artifacts:   {artifacts_root}")
@@ -850,7 +852,8 @@ async def brave_main(
                            wave_structure         = ?,
                            wave_aria              = ?,
                            lh_accessibility_score = ?,
-                           lighthouse_path        = ?
+                           lighthouse_path        = ?,
+                           nvda_path              = ?
                        WHERE id = ?""",
                     (
                         stats.get("nav_url"),

@@ -51,10 +51,6 @@ import shutil
 import sqlite3
 import sys
 
-# On Windows, npm CLIs are installed as .cmd files which CreateProcess won't
-# resolve without the shell — use the .cmd suffix directly instead.
-_LH_CMD = "lighthouse.cmd" if sys.platform == "win32" else "lighthouse"
-
 # Set to True via --debug to print verbose cookie-acceptance diagnostics.
 DEBUG: bool = False
 import tempfile
@@ -65,6 +61,7 @@ from playwright.async_api import BrowserContext, Frame, Page, async_playwright
 
 from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
+from platform_support import LIGHTHOUSE_CMD, PLATFORM, find_browser, resolve_nvda_flag
 
 # bannerclick keyword data (inlined from bannerclick/utility/dictWords.py)
 # Inlined so chrome_scan.py is self-contained and requires no bannerclick install.
@@ -720,11 +717,27 @@ _BC_WORDS: dict[str, dict[str, str]] = {
 
 # Configuration
 
-CHROME_PATH = {
-    "linux": "/usr/bin/google-chrome",
-    "macos": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "windows": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-}["windows"]  # change key to match your OS
+# Chrome executable. None = auto-detect for this OS (see platform_support.py);
+# set the CHROME_PATH environment variable to use a non-standard install.
+CHROME_PATH: str | None = None
+
+
+def resolve_chrome_path() -> str:
+    """Return CHROME_PATH, auto-detecting it for this OS on first use."""
+    global CHROME_PATH
+    if CHROME_PATH is None:
+        CHROME_PATH = find_browser("chrome")
+    return CHROME_PATH
+
+
+def require_chrome() -> str:
+    """Resolve the Chrome executable before scanning, or exit with the reason."""
+    try:
+        return resolve_chrome_path()
+    except FileNotFoundError as e:
+        print(f"[!] {e}")
+        sys.exit(1)
+
 
 WAVE_JS_PATH = Path(__file__).parent / "wave.min.js"
 LH_CONFIG_PATH = Path(__file__).parent / "custom-config.mjs"
@@ -1302,7 +1315,7 @@ async def launch_chrome_fresh(playwright) -> tuple[BrowserContext, Path]:
     profile_dir = Path(tempfile.mkdtemp(prefix="chrome_scan_"))
     context = await playwright.chromium.launch_persistent_context(
         user_data_dir=str(profile_dir),
-        executable_path=CHROME_PATH,
+        executable_path=resolve_chrome_path(),
         headless=False,
         args=LAUNCH_ARGS,
         bypass_csp=True,
@@ -3289,7 +3302,7 @@ async def run_lighthouse(
     """
     try:
         result = await asyncio.create_subprocess_exec(
-            _LH_CMD,
+            LIGHTHOUSE_CMD,
             url,
             "--output=json",
             f"--output-path={output_file}",
@@ -3357,7 +3370,7 @@ async def run_lighthouse(
             return score
 
     except FileNotFoundError:
-        print(f"       [!] Lighthouse not found ({_LH_CMD}) — install with: npm install -g lighthouse")
+        print(f"       [!] Lighthouse not found ({LIGHTHOUSE_CMD}) — install with: npm install -g lighthouse")
     except asyncio.TimeoutError:
         print("       [!] Lighthouse timed out")
     except Exception as e:
@@ -4507,6 +4520,8 @@ async def chrome_main(
     run_nvda_flag: bool = True,
     with_reject: bool = False,
 ) -> None:
+    chrome_path = require_chrome()
+    run_nvda_flag = resolve_nvda_flag(run_nvda_flag)
     urls = load_urls(csv_path)
     if not urls:
         print("[!] No URLs found in CSV — exiting.")
@@ -4518,6 +4533,7 @@ async def chrome_main(
     print(f"\n{'=' * 60}")
     print("  Chrome Cookie Notice & Accessibility Scanner")
     print(f"{'=' * 60}")
+    print(f"  Browser:     {chrome_path}  ({PLATFORM})")
     print(f"  Input:       {csv_path}  ({len(urls)} URLs)")
     print(f"  Database:    {db_path}")
     print(f"  Artifacts:   {artifacts_root}")

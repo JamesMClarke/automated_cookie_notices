@@ -11,9 +11,10 @@ Protocol:
 
 import asyncio
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+from platform_support import NVDA_SUPPORTED, find_nvda
 
 COMM_DIR = Path.home() / "Desktop" / "nvda_crawl"
 COMMAND_FILE = COMM_DIR / "nvda_command.json"
@@ -29,7 +30,11 @@ async def restart_nvda() -> None:
     Waits long enough for NVDA to load and for the trancoCapture addon's
     file-watcher to auto-start before returning.
     """
-    if sys.platform != "win32":
+    if not NVDA_SUPPORTED:
+        return
+    nvda_exe = find_nvda()
+    if nvda_exe is None:
+        print("       [!] NVDA: nvda.exe not found (set NVDA_PATH) — not restarting")
         return
 
     # Kill existing instance (ignore errors if not running)
@@ -62,7 +67,7 @@ async def restart_nvda() -> None:
     try:
         await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: os.startfile(r"C:\Program Files\NVDA\nvda.exe"),
+            lambda: os.startfile(nvda_exe),
         )
     except Exception as e:
         print(f"       [!] NVDA: failed to start: {e}")

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
+import brave_scan
 import chrome_scan
 from brave_scan import (
     brave_process_url,
@@ -36,6 +37,7 @@ from chrome_scan import (
 from chrome_scan import (
     init_db as chrome_init_db,
 )
+from platform_support import PLATFORM, resolve_nvda_flag
 
 
 def get_scanned_urls(con, table: str) -> set[str]:
@@ -62,6 +64,14 @@ async def main(
     resume: bool,
     with_reject: bool = True,
 ) -> None:
+    # Resolve browsers up front so a missing install fails here, not per URL.
+    browser_paths = []
+    if run_brave:
+        browser_paths.append(brave_scan.require_brave())
+    if run_chrome:
+        browser_paths.append(chrome_scan.require_chrome())
+    run_nvda_flag = resolve_nvda_flag(run_nvda_flag)
+
     urls = load_urls(csv_path)
     if not urls:
         print("[!] No URLs found in CSV — exiting.")
@@ -116,6 +126,9 @@ async def main(
     print(f"\n{'=' * 60}")
     print(f"  Combined Scanner  ({len(urls)} URLs)")
     print(f"{'=' * 60}")
+    print(f"  Platform:    {PLATFORM}")
+    for path in browser_paths:
+        print(f"  Browser:     {path}")
     print(f"  Input:       {csv_path}")
     print(f"  Database:    {db_path}")
     print(f"  Artifacts:   {artifacts_root}")
