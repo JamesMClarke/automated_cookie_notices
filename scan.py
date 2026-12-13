@@ -7,8 +7,8 @@ to separate tables (brave_scans, chrome_scans) in a single SQLite database.
 Usage:
     python scan.py sites.csv results.db
     python scan.py sites.csv results.db --timeout 30
-    python scan.py sites.csv results.db --no-lighthouse
-    python scan.py sites.csv results.db --no-wave
+    python scan.py sites.csv results.db --accessibility   # WAVE + Lighthouse + NVDA
+    python scan.py sites.csv results.db --lighthouse --wave
     python scan.py sites.csv results.db --brave-only
     python scan.py sites.csv results.db --chrome-only
 """
@@ -23,6 +23,7 @@ from playwright.async_api import async_playwright
 
 import brave_scan
 import chrome_scan
+from accessibility_options import accessibility_flags, add_accessibility_args
 from brave_scan import (
     brave_process_url,
     launch_brave,
@@ -195,9 +196,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--chrome-dwell", type=int, default=60, help="Seconds Chrome dwells after cookie acceptance (default: 60)"
     )
-    parser.add_argument("--no-wave", action="store_true", help="Skip WAVE accessibility injection")
-    parser.add_argument("--no-lighthouse", action="store_true", help="Skip Lighthouse accessibility audit")
-    parser.add_argument("--no-nvda", action="store_true", help="Skip NVDA screen reader transcript")
+    add_accessibility_args(parser)
     parser.add_argument(
         "--no-reject",
         action="store_true",
@@ -248,9 +247,7 @@ if __name__ == "__main__":
             timeout=args.timeout,
             brave_dwell=args.brave_dwell,
             chrome_dwell=args.chrome_dwell,
-            run_wave_flag=not args.no_wave,
-            run_lighthouse_flag=not args.no_lighthouse,
-            run_nvda_flag=not args.no_nvda,
+            **accessibility_flags(args),
             run_brave=not args.chrome_only,
             run_chrome=not args.brave_only,
             resume=args.resume,

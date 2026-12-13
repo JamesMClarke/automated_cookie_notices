@@ -33,8 +33,10 @@ Prerequisites:
 Usage:
     python chrome_scan.py sites.csv results.db
     python chrome_scan.py sites.csv results.db --timeout 30
-    python chrome_scan.py sites.csv results.db --no-lighthouse
-    python chrome_scan.py sites.csv results.db --no-wave
+    python chrome_scan.py sites.csv results.db --accessibility   # WAVE + Lighthouse + NVDA
+    python chrome_scan.py sites.csv results.db --lighthouse --wave
+
+    Accessibility captures (WAVE, Lighthouse, NVDA) are off by default.
 
 Notes:
     - Chrome must NOT be running on the same debugging port before the script starts.
@@ -59,6 +61,7 @@ from pathlib import Path
 
 from playwright.async_api import BrowserContext, Frame, Page, async_playwright
 
+from accessibility_options import accessibility_flags, add_accessibility_args
 from navigation import goto_with_fallback
 from nvda_capture import capture_nvda_transcript, restart_nvda
 from platform_support import LIGHTHOUSE_CMD, PLATFORM, find_browser, resolve_nvda_flag
@@ -3555,9 +3558,9 @@ async def scan_url(
     scan_id: int,
     timeout: int = 30,
     dwell: int = 60,
-    run_wave_flag: bool = True,
-    run_lighthouse_flag: bool = True,
-    run_nvda_flag: bool = True,
+    run_wave_flag: bool = False,
+    run_lighthouse_flag: bool = False,
+    run_nvda_flag: bool = False,
     with_reject: bool = False,
 ) -> dict:
     art_dir = artifact_dir(artifacts_root, scan_id, url)
@@ -4220,7 +4223,7 @@ async def _capture_phase(
     url: str,
     run_wave_flag: bool,
     run_lighthouse_flag: bool,
-    run_nvda_flag: bool = True,
+    run_nvda_flag: bool = False,
 ) -> dict:
     phase = _empty_phase()
 
@@ -4288,9 +4291,9 @@ async def chrome_process_url(
     artifacts_root: Path,
     timeout: int = 30,
     dwell: int = 60,
-    run_wave_flag: bool = True,
-    run_lighthouse_flag: bool = True,
-    run_nvda_flag: bool = True,
+    run_wave_flag: bool = False,
+    run_lighthouse_flag: bool = False,
+    run_nvda_flag: bool = False,
     with_reject: bool = False,
 ) -> int:
     """Scan one URL with Chrome, write results to DB, return scan_id."""
@@ -4515,9 +4518,9 @@ async def chrome_main(
     artifacts_root: Path,
     timeout: int,
     dwell: int = 60,
-    run_wave_flag: bool = True,
-    run_lighthouse_flag: bool = True,
-    run_nvda_flag: bool = True,
+    run_wave_flag: bool = False,
+    run_lighthouse_flag: bool = False,
+    run_nvda_flag: bool = False,
     with_reject: bool = False,
 ) -> None:
     chrome_path = require_chrome()
@@ -4745,9 +4748,7 @@ if __name__ == "__main__":
         default=60,
         help="Seconds to dwell after cookie acceptance for post-accept captures (default: 60)",
     )
-    parser.add_argument("--no-wave", action="store_true", help="Skip WAVE accessibility injection")
-    parser.add_argument("--no-lighthouse", action="store_true", help="Skip Lighthouse accessibility audit")
-    parser.add_argument("--no-nvda", action="store_true", help="Skip NVDA screen reader transcript")
+    add_accessibility_args(parser)
     parser.add_argument(
         "--no-reject",
         action="store_true",
@@ -4776,9 +4777,7 @@ if __name__ == "__main__":
             artifacts_root,
             args.timeout,
             dwell=args.dwell,
-            run_wave_flag=not args.no_wave,
-            run_lighthouse_flag=not args.no_lighthouse,
-            run_nvda_flag=not args.no_nvda,
+            **accessibility_flags(args),
             with_reject=not args.no_reject,
         )
     )

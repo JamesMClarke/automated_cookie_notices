@@ -42,9 +42,13 @@ python chrome_scan.py sites.csv results.db   # Chrome only
 python brave_scan.py sites.csv results.db    # Brave only
 ```
 
+Accessibility captures are off by default. Add `--accessibility` to run all
+of them, or pick individually with `--wave`, `--lighthouse` and `--nvda`
+(NVDA is Windows-only).
+
 Each script's module docstring has the full flag list (`--dwell`,
-`--timeout`, `--no-lighthouse`, `--no-wave`, etc.) and describes the output
-layout under `artifacts/`.
+`--timeout`, `--accessibility`, etc.) and describes the output layout under
+`artifacts/`.
 
 ## Reviewing & correcting classifications
 
