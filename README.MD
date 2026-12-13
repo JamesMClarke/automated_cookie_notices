@@ -161,6 +161,10 @@ python reviewing/mark_reject_verified.py results.db <scan_id> <1|0|NULL>
 - `reporting/compare_results.py` — stability analysis across repeated crawls.
 - `postProcessor/` — Go tool that classifies captured network requests
   against AdGuard/EasyList filter rules and the Open Cookie Database.
+  Screen-reader metrics are computed for desktop scans only. They are skipped
+  for a crawl with no NVDA transcripts (run without `--nvda`), and
+  `metric_page_titled` is N/A (`-1`) for a crawl with no WAVE reports, so
+  captures that were switched off aren't scored as failures.
 
 ## Linting
 

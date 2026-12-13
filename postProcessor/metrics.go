@@ -136,6 +136,41 @@ var abbreviationsToCheck = map[string][]string{
 	"DSA":  {"digital services act"},
 }
 
+// columnExists reports whether table has a column named col.
+func columnExists(db *sql.DB, table, col string) bool {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid, notNull, pk int
+			name, ctype      string
+			dflt             sql.NullString
+		)
+		if rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk) == nil && name == col {
+			return true
+		}
+	}
+	return false
+}
+
+// anyDesktopPath reports whether any desktop scan in the crawl has a non-empty
+// value in column col, i.e. whether that capture was switched on for the crawl.
+// Accessibility captures are opt-in (--nvda, --wave), so a crawl run without
+// them has no paths at all; a missing path then means "not measured", not a
+// failed capture.
+func anyDesktopPath(db *sql.DB, col, deviceFilter string) bool {
+	var exists int
+	q := fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM chrome_scans cs
+		WHERE cs.%s IS NOT NULL AND cs.%s != '' %s)`, col, col, deviceFilter)
+	if err := db.QueryRow(q).Scan(&exists); err != nil {
+		return false
+	}
+	return exists == 1
+}
+
 func evaluateScreenReaderMetrics(dbPath, artifactPath string, reclassify bool) {
 	db, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
@@ -177,13 +212,38 @@ func evaluateScreenReaderMetrics(dbPath, artifactPath string, reclassify bool) {
 		fmt.Println("[metrics] Cleared existing metrics for full re-run.")
 	}
 
+	// Screen-reader metrics describe the desktop page as NVDA reads it. Mobile
+	// runs (--device mobile/both) have no NVDA transcript by design, so they
+	// are skipped rather than scored as failures. Databases from before the
+	// device column existed are all desktop.
+	deviceFilter := ""
+	if columnExists(db, "chrome_scans", "device") {
+		deviceFilter = "AND cs.device = 'desktop'"
+		var mobile int
+		_ = db.QueryRow(`SELECT COUNT(*) FROM chrome_scans WHERE device != 'desktop'`).Scan(&mobile)
+		if mobile > 0 {
+			fmt.Printf("[metrics] Skipping %d mobile scan(s): screen-reader metrics are desktop-only.\n", mobile)
+		}
+	}
+
+	// If NVDA never ran for this crawl (no --nvda, or not on Windows), every
+	// NVDA-based metric would be recorded as a failure. Skip instead.
+	if !anyDesktopPath(db, "pre_nvda_path", deviceFilter) {
+		fmt.Println("[metrics] No NVDA transcripts in this database (crawled without --nvda) — skipping screen-reader metrics.")
+		return
+	}
+	waveRan := anyDesktopPath(db, "pre_wave_path", deviceFilter)
+	if !waveRan {
+		fmt.Println("[metrics] No WAVE reports in this database (crawled without --wave) — page_titled recorded as N/A.")
+	}
+
 	rows, err := db.Query(`
 		SELECT cs.id, cs.url, cs.cookie_notice_detected,
 		       cs.pre_nvda_path, cs.pre_wave_path,
 		       cs.pre_keyboard_nav_path
 		FROM chrome_scans cs
 		LEFT JOIN screen_reader_metrics srm ON cs.id = srm.scan_id
-		WHERE srm.scan_id IS NULL
+		WHERE srm.scan_id IS NULL ` + deviceFilter + `
 		ORDER BY cs.id`)
 	if err != nil {
 		fmt.Printf("[metrics] Error querying chrome_scans: %v\n", err)
@@ -257,7 +317,7 @@ func evaluateScreenReaderMetrics(dbPath, artifactPath string, reclassify bool) {
 		keyboardNav := evalKeyboardNav(kb, nvda, hasNotice, notes)
 		linkPurpose := evalLinkPurpose(kb, nvda, hasNotice, notes)
 		abbreviations := evalAbbreviations(nvda, hasNotice, notes)
-		pageTitled := evalPageTitled(wavePath, notes)
+		pageTitled := evalPageTitled(wavePath, waveRan, notes)
 		noticeTitled := evalNoticeTitled(nvda, hasNotice, notes)
 		headingsUseful := metricNA
 		noTiming := metricNA
@@ -627,7 +687,11 @@ func evalAbbreviations(nvda *nvdaData, hasNotice bool, notes map[string]interfac
 }
 
 // (vi) Page titled: WAVE statistics.pagetitle is non-empty.
-func evalPageTitled(wavePath string, notes map[string]interface{}) int {
+func evalPageTitled(wavePath string, waveRan bool, notes map[string]interface{}) int {
+	if !waveRan {
+		notes["page_titled"] = "wave not run for this crawl"
+		return metricNA
+	}
 	if wavePath == "" {
 		notes["page_titled"] = "no wave path"
 		return metricFail
