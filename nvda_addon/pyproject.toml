@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools~=80.9", "wheel"]
+requires = ["setuptools>=80.9,<85.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
