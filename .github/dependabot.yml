@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - '/postProcessor'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    assignees:
+      - JamesMClarke
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      gomod-minor-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+  - package-ecosystem: pip
+    directories:
+      - '/nvda_addon'
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    assignees:
+      - JamesMClarke
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    groups:
+      pip-minor-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
