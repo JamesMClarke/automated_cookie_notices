@@ -15,7 +15,7 @@ updates:
       gomod-minor-patch:
         patterns: ['*']
         update-types: ['minor', 'patch']
-  - package-ecosystem: pip
+  - package-ecosystem: uv
     directories:
       - '/nvda_addon'
     schedule:
@@ -27,6 +27,6 @@ updates:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
     groups:
-      pip-minor-patch:
+      uv-minor-patch:
         patterns: ['*']
         update-types: ['minor', 'patch']
