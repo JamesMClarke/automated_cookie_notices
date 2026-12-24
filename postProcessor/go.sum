@@ -1,4 +1,4 @@
-github.com/mattn/go-sqlite3 v1.14.42 h1:MigqEP4ZmHw3aIdIT7T+9TLa90Z6smwcthx+Azv4Cgo=
-github.com/mattn/go-sqlite3 v1.14.42/go.mod h1:pjEuOr8IwzLJP2MfGeTb0A35jauH+C2kbHKBr7yXKVQ=
+github.com/mattn/go-sqlite3 v1.14.55 h1:U2ipyCnQu8LPVzG8ukhA10DbSje3G/Dr9NOV4oGd31g=
+github.com/mattn/go-sqlite3 v1.14.55/go.mod h1:6JTjA44L93a0QCyJef5YvlPoKXntQPjzWv5gtm9sB6w=
 github.com/pmezard/adblock v0.0.0-20171028110701-edfb97ad89cd h1:qZ+No5cmAvQmZisF1+3BFefjGl0lqLsYFHkBIQHHU8o=
 github.com/pmezard/adblock v0.0.0-20171028110701-edfb97ad89cd/go.mod h1:WKzf3XZq6Fc/xnED+9nticqn5+QXvGJ3ysYS7IrwmbA=
