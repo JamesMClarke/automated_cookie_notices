@@ -12,6 +12,9 @@ updates:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
     groups:
+      gomod-security:
+        applies-to: security-updates
+        patterns: ['*']
       gomod-minor-patch:
         patterns: ['*']
         update-types: ['minor', 'patch']
@@ -27,6 +30,9 @@ updates:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
     groups:
+      uv-security:
+        applies-to: security-updates
+        patterns: ['*']
       uv-minor-patch:
         patterns: ['*']
         update-types: ['minor', 'patch']
